@@ -64,8 +64,7 @@ class PlaybackLogService {
   }) {
     if (!enabled.value) return;
     final now = DateTime.now();
-    final time =
-        '${_two(now.hour)}:${_two(now.minute)}:${_two(now.second)}';
+    final time = '${_two(now.hour)}:${_two(now.minute)}:${_two(now.second)}';
     final p = _platformNames[platform] ?? platform;
     final line = '[$time] $title - $p - $source';
     final next = <String>[line, ...entries.value];

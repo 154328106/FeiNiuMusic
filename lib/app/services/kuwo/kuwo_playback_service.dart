@@ -113,7 +113,10 @@ class KuwoPlaybackService {
     try {
       // 海棠与第三方音源并发竞速，谁先回用谁。
       final (resolved, label) = await UnblockSourceService.firstLabeled([
-        ('海棠', UnblockSourceService.guardNull(() => _viaHaitangw(rid, quality))),
+        (
+          '海棠',
+          UnblockSourceService.guardNull(() => _viaHaitangw(rid, quality)),
+        ),
         (
           '第三方',
           UnblockSourceService.guardNull(

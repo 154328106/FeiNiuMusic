@@ -235,7 +235,11 @@ class _SourceFeedPageState extends State<SourceFeedPage> {
       ),
       child: Text(
         isLocal ? '本地' : '云端',
-        style: TextStyle(fontSize: 10, color: color, fontWeight: FontWeight.w600),
+        style: TextStyle(
+          fontSize: 10,
+          color: color,
+          fontWeight: FontWeight.w600,
+        ),
       ),
     );
   }
@@ -246,9 +250,7 @@ class _SourceFeedPageState extends State<SourceFeedPage> {
       return Center(
         child: Text(
           // 收藏改成本地为主：没内容就是还没收藏，提示去点心形。
-          _isFavoritesView
-              ? '点 ♡ 收藏你喜欢的歌，这里就能看到'
-              : '${widget.title}暂无内容',
+          _isFavoritesView ? '点 ♡ 收藏你喜欢的歌，这里就能看到' : '${widget.title}暂无内容',
           style: TextStyle(color: scheme.onSurfaceVariant),
           textAlign: TextAlign.center,
         ),

@@ -6,7 +6,6 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-
 /// 酷狗账号与设备标识。
 ///
 /// 拆成单独一份而不是塞进 [KugouApiClient]，是因为它有两半职责：

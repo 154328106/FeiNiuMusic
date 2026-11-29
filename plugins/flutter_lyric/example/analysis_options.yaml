@@ -9,6 +9,15 @@
 # packages, and plugins designed to encourage good coding practices.
 include: package:flutter_lints/flutter.yaml
 
+# 这是 vendored 插件的示例工程，不参与主工程的 flutter analyze 门禁。
+# 根目录 analysis_options.yaml 的 `plugins/flutter_lyric/example/**` 排除在
+# Windows 上不生效（路径分隔符问题），示例工程自己的依赖又没 flutter pub get 过，
+# 会报 29 条 error 把本地 analyze 判红（CI 的 Linux runner 不受影响）。
+# 在示例工程自己的配置里整体排除，两端行为对齐。
+analyzer:
+  exclude:
+    - '**'
+
 linter:
   # The lint rules applied to this project can be customized in the
   # section below to disable rules from the `package:flutter_lints/flutter.yaml`

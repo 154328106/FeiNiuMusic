@@ -347,14 +347,16 @@ class UnblockSourceService {
         ? const ['gdstudio', 'zddyr']
         : const <String>[];
 
-    final rateLimited = _rateLimitedUntil != null &&
+    final rateLimited =
+        _rateLimitedUntil != null &&
         DateTime.now().isBefore(_rateLimitedUntil!);
     final paidAvailable = cfg.enabled && !rateLimited;
     final gdNeteaseId = platform == 'wy' && freeFallbackActive
         ? int.tryParse(songId)
         : null;
     final lxEnabled =
-        preferLxEnabled.value && LxSourceManager.instance.hasEnabledFor(platform);
+        preferLxEnabled.value &&
+        LxSourceManager.instance.hasEnabledFor(platform);
 
     Future<String?> tryLx(bool bg) => LxSourceManager.instance.resolve(
       platform: platform,
