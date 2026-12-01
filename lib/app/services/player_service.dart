@@ -232,6 +232,13 @@ class PlayerService with WidgetsBindingObserver {
   /// 切到随机之前的队列顺序。退出随机时按它把「当前这首后面」的歌排回去。
   List<String>? _orderBeforeShuffle;
 
+  /// 逻辑队列被打乱或还原后，引擎里装的还是旧顺序。为真时下一首才能
+  /// 直接 seekToNext；为假时必须按逻辑索引重新加载，否则还是顺序播放。
+  bool _engineOrderMatchesQueue = true;
+
+  /// 摘掉引擎里「当前这首之后」的条目时，忽略它广播的过渡索引。
+  bool _suppressEngineIndex = false;
+
   /// 切换到随机模式但当前队列还不是漫游队列（roamId 为空）时置 true，
   /// 表示当前歌曲播完/切到队尾后应启动漫游（roam-start 拉新链），
   /// 而不是继续顺序播放原列表。播放页的随机按钮不再走这条路，只打乱当前队列。
@@ -560,7 +567,7 @@ class PlayerService with WidgetsBindingObserver {
       // _activateLogicalIndexLocked 显式 _activateSong(logicalIndex) 设好，
       // 这些 0/过渡广播都是噪音，放行会把 UI 打回 run 起点（「第 N 首重启
       // 变第 1 首」）。恢复完成后 _restoringState 置 false，真实切歌正常驱动。
-      if (_restoringState) return;
+      if (_restoringState || _suppressEngineIndex) return;
       // setAudioSources 替换队列期间，just_audio 会广播过渡 currentIndex
       // （_broadcastSequence 保留旧 currentIndex，只有 sequence 变化）。
       // 这些过渡广播会触发 _activateSong 把 UI 切到旧歌——「点歌跳一遍」。
@@ -573,6 +580,19 @@ class PlayerService with WidgetsBindingObserver {
       }
       final logicalIdx = _activeRunStart + idx;
       if (logicalIdx >= queue.value.length) return;
+      // 队列顺序已经和引擎不一致（刚点了随机/顺序）：引擎若自己切到
+      // 旧的下一首，拉回逻辑队列里的下一首，避免还是顺序播放。
+      // 其它过渡索引（摘队列时偶发的 0）忽略，免得把正在播的歌切走。
+      if (!_engineOrderMatchesQueue && logicalIdx != currentIndex.value) {
+        final curLocal = currentIndex.value - _activeRunStart;
+        if (idx == curLocal + 1) {
+          final want = currentIndex.value + 1;
+          if (want >= 0 && want < queue.value.length) {
+            unawaited(_activateLogicalIndex(want));
+          }
+        }
+        return;
+      }
       _activateSong(logicalIdx);
       final list = queue.value;
       // 切歌时扩展队列（顺序/单曲模式）：每次切到新歌，若队列快播完就请求
@@ -684,7 +704,11 @@ class PlayerService with WidgetsBindingObserver {
       final engineHasIt =
           logicalIndex >= _activeRunStart &&
           logicalIndex < _activeRunStart + _activeEngine.sequenceLength;
-      final sameRun = cur >= bounds.start && cur <= bounds.end && engineHasIt;
+      final sameRun =
+          _engineOrderMatchesQueue &&
+          cur >= bounds.start &&
+          cur <= bounds.end &&
+          engineHasIt;
       if (sameRun) {
         await _activeEngine.seekToNext();
         if (shouldResume && !_activeEngine.playing) {
@@ -980,6 +1004,7 @@ class PlayerService with WidgetsBindingObserver {
       // 失败则跳过该歌（skip），不把播放器卡死在不可播的源上。
       rethrow;
     }
+    _engineOrderMatchesQueue = true;
     _pendingLoadLogicalIndex = null;
     // loadQueue 返回后校准：以引擎实际 currentIndex 为准。
     //
@@ -2571,7 +2596,11 @@ class PlayerService with WidgetsBindingObserver {
     final engineHasIt =
         prev >= _activeRunStart &&
         prev < _activeRunStart + _activeEngine.sequenceLength;
-    final sameRun = prev >= bounds.start && prev <= bounds.end && engineHasIt;
+    final sameRun =
+        _engineOrderMatchesQueue &&
+        prev >= bounds.start &&
+        prev <= bounds.end &&
+        engineHasIt;
     if (sameRun) {
       await _activeEngine.seekToPrevious();
     } else {
@@ -2863,18 +2892,27 @@ class PlayerService with WidgetsBindingObserver {
     }
   }
 
-  /// 随机：当前这首不动，把它后面的歌打乱。引擎按这个新顺序往下播，
-  /// 所以下一首不再是列表里原来的下一首。
+  /// 随机：当前这首不动，把它后面的歌打乱。不重载正在播的这一首
+  /// （重载会把进度先打回 0 再跳回去）。引擎里排在后面的旧顺序摘掉，
+  /// 下一首按打乱后的逻辑队列重新加载。
   Future<void> _shuffleQueueAfterCurrent() async {
     final songs = List<SongEntity>.from(queue.value);
     final cur = currentIndex.value;
     if (songs.length < 2 || cur < 0 || cur >= songs.length - 1) return;
-    _orderBeforeShuffle ??= [for (final song in songs) song.id];
+    final before = [for (final song in songs) song.id];
     final tail = songs.sublist(cur + 1);
     final perm = List<int>.generate(tail.length, (i) => i)..shuffle(Random());
+    if (perm.length >= 2 && _isIdentityPerm(perm)) {
+      final first = perm[0];
+      perm[0] = perm[1];
+      perm[1] = first;
+    }
+    if (_isIdentityPerm(perm)) return;
+    _orderBeforeShuffle ??= before;
     _applyQueuePerm(songs, cur + 1, perm);
     queue.value = songs;
-    await _reloadCurrentAfterReorder();
+    _engineOrderMatchesQueue = false;
+    await _dropEngineItemsAfterCurrent();
   }
 
   /// 退出随机：按进入随机前的顺序把队列排回去，当前这首继续播。
@@ -2904,7 +2942,15 @@ class PlayerService with WidgetsBindingObserver {
     if (nextIndex >= 0 && nextIndex != currentIndex.value) {
       currentIndex.value = nextIndex;
     }
-    await _reloadCurrentAfterReorder();
+    _engineOrderMatchesQueue = false;
+    await _dropEngineItemsAfterCurrent();
+  }
+
+  bool _isIdentityPerm(List<int> perm) {
+    for (var i = 0; i < perm.length; i++) {
+      if (perm[i] != i) return false;
+    }
+    return true;
   }
 
   void _applyQueuePerm(List<SongEntity> songs, int start, List<int> perm) {
@@ -2950,24 +2996,24 @@ class PlayerService with WidgetsBindingObserver {
     ];
   }
 
-  Future<void> _reloadCurrentAfterReorder() async {
+  /// 摘掉引擎里当前这首之后的条目。当前这首继续播，进度不动。
+  /// 后面的歌等切歌时按逻辑队列重新加载。
+  Future<void> _dropEngineItemsAfterCurrent() async {
     if (isCasting.value) return;
-    final cur = currentIndex.value;
-    final list = queue.value;
-    if (cur < 0 || cur >= list.length) return;
-    if (_engineKinds.length != list.length) {
-      _applyEngineKinds(await _computeEngineKinds(list));
-    }
-    final pos = position.value;
-    final playing = isPlaying.value;
-    await _activateLogicalIndex(
-      cur,
-      initialPosition: pos > Duration.zero ? pos : null,
-    );
-    if (playing) {
-      try {
-        await _activeEngine.play();
-      } catch (_) {}
+    final local = _activeEngine.currentIndex;
+    if (local == null || local < 0) return;
+    _suppressEngineIndex = true;
+    try {
+      final length = _activeEngine.sequenceLength;
+      for (var i = length - 1; i > local; i--) {
+        try {
+          await _activeEngine.removeItem(i);
+        } catch (_) {
+          break;
+        }
+      }
+    } finally {
+      _suppressEngineIndex = false;
     }
   }
 
@@ -3791,6 +3837,7 @@ class PlayerService with WidgetsBindingObserver {
     final engineMode = mode == PlaybackMode.single
         ? EngineLoopMode.single
         : EngineLoopMode.none;
+    if (_activeEngine.loopMode == engineMode) return;
     await _activeEngine.setLoopMode(engineMode);
   }
 
