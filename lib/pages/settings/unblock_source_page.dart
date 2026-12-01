@@ -20,7 +20,6 @@ class UnblockSourcePage extends StatefulWidget {
 
 class _UnblockSourcePageState extends State<UnblockSourcePage> {
   final _service = UnblockSourceService.instance;
-  final _keysController = TextEditingController();
   final _ikunController = TextEditingController();
   final _qualityController = TextEditingController();
 
@@ -45,7 +44,6 @@ class _UnblockSourcePageState extends State<UnblockSourcePage> {
     await LxSourceManager.instance.ensureLoaded();
     if (!mounted) return;
     final cfg = _service.config.value;
-    _keysController.text = cfg.apiKeys.join('\n');
     _ikunController.text = cfg.ikunKey;
     _qualityController.text = cfg.quality;
     setState(() => _enabled = cfg.enabled);
@@ -53,7 +51,6 @@ class _UnblockSourcePageState extends State<UnblockSourcePage> {
 
   @override
   void dispose() {
-    _keysController.dispose();
     _ikunController.dispose();
     _qualityController.dispose();
     super.dispose();
@@ -71,27 +68,13 @@ class _UnblockSourcePageState extends State<UnblockSourcePage> {
     return '••••••${key.substring(key.length - 4)}';
   }
 
-  String _keysSummary() {
-    final keys = _keysController.text
-        .split('\n')
-        .map((e) => e.trim())
-        .where((e) => e.isNotEmpty)
-        .toList();
-    if (keys.isEmpty) return '未填写';
-    return '${keys.length} 个 · ${keys.map(_maskKey).join('，')}';
-  }
-
   String _ikunSummary() {
     final key = _ikunController.text.trim();
     return key.isEmpty ? '未填写' : _maskKey(key);
   }
 
   UnblockSourceConfig _currentConfig() => UnblockSourceConfig(
-    apiKeys: _keysController.text
-        .split('\n')
-        .map((e) => e.trim())
-        .where((e) => e.isNotEmpty)
-        .toList(),
+    apiKeys: UnblockSourceService.builtInLianlanKeys,
     ikunKey: _ikunController.text.trim(),
     quality: _qualityController.text.trim().isEmpty
         ? '320k'
@@ -336,7 +319,7 @@ class _UnblockSourcePageState extends State<UnblockSourcePage> {
           _collapsible(
             title: '音质配置',
             icon: Icons.tune_rounded,
-            collapsedSubtitle: '选择音质 ${_qualityLabel()} · 密钥',
+            collapsedSubtitle: '选择音质 ${_qualityLabel()} · 爱酷密钥',
             expanded: _configOpen,
             onToggle: () => setState(() => _configOpen = !_configOpen),
             children: [
@@ -351,24 +334,9 @@ class _UnblockSourcePageState extends State<UnblockSourcePage> {
                 value: _revealSecrets,
                 onChanged: (v) => setState(() => _revealSecrets = v),
               ),
-              if (!_revealSecrets) ...[
-                AppSettingTile(title: '聆澜密钥', subtitle: _keysSummary()),
-                AppSettingTile(title: '爱酷密钥', subtitle: _ikunSummary()),
-              ] else ...[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                  child: TextField(
-                    controller: _keysController,
-                    minLines: 2,
-                    maxLines: 5,
-                    autocorrect: false,
-                    decoration: const InputDecoration(
-                      labelText: '聆澜密钥',
-                      hintText: '一行一个，可填多个',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                ),
+              if (!_revealSecrets)
+                AppSettingTile(title: '爱酷密钥', subtitle: _ikunSummary())
+              else
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                   child: TextField(
@@ -381,7 +349,6 @@ class _UnblockSourcePageState extends State<UnblockSourcePage> {
                     ),
                   ),
                 ),
-              ],
             ],
           ),
           const SizedBox(height: 16),

@@ -25,8 +25,7 @@ import '../qq/qq_models.dart';
 ///   不同后端返回结构不一样，多路径能一起兼容
 /// - 有 `code` 字段时只有 0 / 200 算成功
 ///
-/// **不内置任何密钥**：没填 key 就一个请求都不发。密钥属于用户，写死在代码里
-/// 会随仓库公开泄露出去。
+/// 聆澜密钥写在程序里，设置页不提供入口。爱酷密钥仍由用户填写。
 class UnblockSourceConfig {
   const UnblockSourceConfig({
     required this.apiKeys,
@@ -93,8 +92,8 @@ class UnblockSourceService {
   static const String _prefsKey = 'unblock.source.config';
   static const String _prefsLianlanRevision = 'unblock.source.lianlanKeysRevision';
 
-  /// 用户自己的聆澜密钥。旧的内置密钥不再使用，启动时写进音源配置。
-  static const List<String> _lianlanKeys = [
+  /// 聆澜密钥。设置页不展示、也不能改，启动时盖过存档里的旧密钥。
+  static const List<String> builtInLianlanKeys = [
     'CERU_KEY-10B7E291-1581-4225-B0FF-8F384DDE265F',
     'CERU_KEY-D8EDAD40-5298-4F07-8477-C38A4E72A41D',
   ];
@@ -270,10 +269,10 @@ class UnblockSourceService {
           config.value = UnblockSourceConfig.fromJson(decoded);
         }
       }
+      final next = config.value.copyWith(apiKeys: builtInLianlanKeys);
+      config.value = next;
       final revision = prefs.getInt(_prefsLianlanRevision) ?? 0;
       if (revision < _lianlanKeysRevision) {
-        final next = config.value.copyWith(apiKeys: _lianlanKeys, enabled: true);
-        config.value = next;
         await prefs.setString(_prefsKey, jsonEncode(next.toJson()));
         await prefs.setInt(_prefsLianlanRevision, _lianlanKeysRevision);
       }
