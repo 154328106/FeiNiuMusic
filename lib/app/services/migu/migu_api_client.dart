@@ -158,15 +158,52 @@ class MiguApiClient {
     }
   }
 
-  /// 歌单广场（推荐标签下的歌单，带封面）。歌单 id 藏在 actionUrl
-  /// `mgmusic://song-list-info?id=<id>` 里。
-  Future<List<({String id, String name, String? pic})>> plazaPlaylists() async {
+  /// 歌单分类。组名（热门 / 风格 / 语种 / 场景 / 主题 / 心情）→ 标签。
+  Future<Map<String, List<({String id, String name})>>> playlistTags() async {
+    try {
+      final res = await _dio.get<dynamic>(
+        'https://app.c.nf.migu.cn/MIGUM3.0/v1.0/template/musiclistplaza-taglist/v1.0',
+        options: Options(headers: _headers),
+      );
+      final json = _decode(res.data);
+      final groups = json is Map ? json['data'] : null;
+      if (groups is! List) return const {};
+      final out = <String, List<({String id, String name})>>{};
+      for (final group in groups) {
+        if (group is! Map) continue;
+        final header = group['header'];
+        final title = header is Map ? '${header['title'] ?? ''}'.trim() : '';
+        final content = group['content'];
+        if (title.isEmpty || content is! List) continue;
+        final tags = <({String id, String name})>[];
+        for (final item in content) {
+          final texts = item is Map ? item['texts'] : null;
+          if (texts is! List || texts.length < 2) continue;
+          final name = '${texts[0]}'.trim();
+          final id = '${texts[1]}'.trim();
+          if (name.isEmpty || !RegExp(r'^\d+$').hasMatch(id)) continue;
+          tags.add((id: id, name: name));
+        }
+        if (tags.isNotEmpty) out[title] = tags;
+      }
+      return out;
+    } catch (e) {
+      debugPrint('[Migu] 歌单分类异常：$e');
+      return const {};
+    }
+  }
+
+  /// 某个标签下的歌单。默认「流行」。
+  Future<List<({String id, String name, String? pic})>> plazaPlaylists({
+    String tagId = '1000001672',
+    int page = 1,
+  }) async {
     try {
       final res = await _dio.get<dynamic>(
         'https://app.c.nf.migu.cn/MIGUM3.0/v1.0/template/musiclistplaza-listbytag',
         queryParameters: {
-          'tagId': '1000587673',
-          'pageNumber': 1,
+          'tagId': tagId,
+          'pageNumber': page,
           'templateVersion': 2,
         },
         options: Options(headers: _headers),
@@ -206,24 +243,107 @@ class MiguApiClient {
     }
   }
 
-  /// 歌单里的歌。条目字段和榜单同构（songName / singer / albumImgs），
-  /// 用 [MiguSong.fromChartJson] 解析。
-  Future<List<MiguSong>> playlistSongs(String id, {int limit = 100}) async {
+  /// 歌单里的歌。按页取到 [limit]，条目和榜单同构。
+  Future<List<MiguSong>> playlistSongs(String id, {int limit = 300}) async {
+    try {
+      final out = <MiguSong>[];
+      const page = 50;
+      for (var pageNo = 1; out.length < limit; pageNo++) {
+        final res = await _dio.get<dynamic>(
+          'https://app.c.nf.migu.cn/MIGUM2.0/v1.0/user/queryMusicListSongs.do',
+          queryParameters: {
+            'musicListId': id,
+            'pageNo': pageNo,
+            'pageSize': page,
+          },
+          options: Options(headers: _headers),
+        );
+        final json = _decode(res.data);
+        final list = json is Map ? json['list'] : null;
+        if (list is! List || list.isEmpty) break;
+        out.addAll([
+          for (final e in list)
+            if (e is Map) ?MiguSong.fromChartJson(e.cast<String, dynamic>()),
+        ]);
+        final total = int.tryParse('${json is Map ? json['totalCount'] : ''}');
+        if (list.length < page || (total != null && out.length >= total)) {
+          break;
+        }
+      }
+      return out.length <= limit ? out : out.sublist(0, limit);
+    } catch (e) {
+      debugPrint('[Migu] 歌单歌异常：$e');
+      return const [];
+    }
+  }
+
+  /// 按名字找歌手，取第一条的 id。
+  Future<({String id, String name})?> findSinger(String name) async {
+    final kw = name.trim();
+    if (kw.isEmpty) return null;
     try {
       final res = await _dio.get<dynamic>(
-        'https://app.c.nf.migu.cn/MIGUM2.0/v1.0/user/queryMusicListSongs.do',
-        queryParameters: {'musicListId': id, 'pageNo': 1, 'pageSize': limit},
+        'https://pd.musicapp.migu.cn/MIGUM2.0/v1.0/content/search_all.do',
+        queryParameters: {
+          'ua': 'Android_migu',
+          'version': '5.0.1',
+          'pageNo': 1,
+          'pageSize': 5,
+          'searchSwitch': '{"singer":1}',
+          'text': kw,
+        },
         options: Options(headers: _headers),
       );
       final json = _decode(res.data);
-      final list = json is Map ? json['list'] : null;
-      if (list is! List) return const [];
-      return [
-        for (final e in list)
-          if (e is Map) ?MiguSong.fromChartJson(e.cast<String, dynamic>()),
-      ];
+      final result = (json is Map && json['singerResultData'] is Map)
+          ? (json['singerResultData'] as Map)['result']
+          : null;
+      if (result is! List) return null;
+      for (final item in result) {
+        if (item is! Map) continue;
+        final id = '${item['id'] ?? ''}'.trim();
+        final hit = '${item['name'] ?? ''}'.trim();
+        if (id.isEmpty || hit.isEmpty) continue;
+        if (hit == kw || hit.startsWith(kw)) return (id: id, name: hit);
+      }
+      return null;
     } catch (e) {
-      debugPrint('[Migu] 歌单歌异常：$e');
+      debugPrint('[Migu] 找歌手异常：$e');
+      return null;
+    }
+  }
+
+  /// 歌手的歌。songNum 是总数，一页 50，最多取 [limit] 首。
+  Future<List<MiguSong>> artistSongs(String singerId, {int limit = 400}) async {
+    try {
+      final out = <MiguSong>[];
+      const page = 50;
+      var total = limit;
+      for (var pageNo = 1; out.length < limit && out.length < total; pageNo++) {
+        final res = await _dio.get<dynamic>(
+          'https://app.c.nf.migu.cn/MIGUM2.0/v1.0/content/singer_songs.do',
+          queryParameters: {
+            'singerId': singerId,
+            'pageNo': pageNo,
+            'pageSize': page,
+            'resourceType': 2,
+          },
+          options: Options(headers: _headers),
+        );
+        final json = _decode(res.data);
+        if (json is! Map || json['code'] != '000000') break;
+        total = int.tryParse('${json['songNum'] ?? ''}') ?? total;
+        final list = json['songlist'];
+        if (list is! List || list.isEmpty) break;
+        out.addAll([
+          for (final e in list)
+            if (e is Map) ?MiguSong.fromChartJson(e.cast<String, dynamic>()),
+        ]);
+        if (list.length < page) break;
+      }
+      return out.length <= limit ? out : out.sublist(0, limit);
+    } catch (e) {
+      debugPrint('[Migu] 歌手歌曲异常：$e');
       return const [];
     }
   }

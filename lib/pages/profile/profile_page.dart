@@ -15,6 +15,8 @@ import '../../app/services/qq/qq_auth.dart';
 import '../../app/services/qq/qq_playback_service.dart';
 import '../../app/services/migu/migu_auth.dart';
 import '../../app/services/migu/migu_playback_service.dart';
+import '../../app/services/kuwo/kuwo_auth.dart';
+import '../../app/services/source/kuwo_source.dart';
 import '../../app/services/source/netease_source.dart';
 import '../../app/services/source/kugou_source.dart';
 import '../../app/services/source/qq_source.dart';
@@ -128,6 +130,7 @@ class _MusicSourceSection extends StatelessWidget {
                   'qq' => () => _onLoginQQ(context, registry),
                   'kugou' => () => _onLoginKugou(context, registry),
                   'migu' => () => _onLoginMigu(context, registry),
+                  'kuwo' => () => _onLoginKuwo(context, registry),
                   _ => null,
                 },
               ),
@@ -316,6 +319,44 @@ class _MusicSourceSection extends StatelessWidget {
     registry.notifyContentChanged();
   }
 
+  /// 酷我扫码登录。登录后能看自己的歌单和「我喜欢」。播放不走这份登录态。
+  Future<void> _onLoginKuwo(
+    BuildContext context,
+    MusicSourceRegistry registry,
+  ) async {
+    if (KuwoAuth.instance.isLoggedIn.value) {
+      final logout = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('酷我音乐账号'),
+          content: Text(
+            '已登录${KuwoAuth.instance.nickname.isEmpty ? '' : '：${KuwoAuth.instance.nickname}'}。'
+            '退出后仍可看榜单、歌单广场和歌手，自己的歌单和「我喜欢」会消失。'
+            '播放地址不靠这个登录。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('退出登录'),
+            ),
+          ],
+        ),
+      );
+      if (logout != true) return;
+      await KuwoAuth.instance.logout();
+      KuwoSource.instance.reset();
+      registry.notifyContentChanged();
+      return;
+    }
+    await Navigator.pushNamed(context, AppRoutes.kuwoLogin);
+    KuwoSource.instance.reset();
+    registry.notifyContentChanged();
+  }
+
   /// 右侧「登录 / 账号」按钮：没登录就扫码；已登录则和 QQ / 酷狗 / 咪咕一样
   /// 弹「已登录：昵称 / 退出登录」。以前不管登没登录都直接进扫码页，
   /// 用户会以为网易云没登录上（备份还原后尤其容易误判）。
@@ -403,6 +444,7 @@ class _SourceBar extends StatelessWidget {
       QQSource() => QQAuth.instance.isLoggedIn.value,
       KugouSource() => KugouAuth.instance.isLoggedIn.value,
       MiguSource() => MiguAuth.instance.isLoggedIn.value,
+      KuwoSource() => KuwoAuth.instance.isLoggedIn.value,
       _ => true,
     };
     // 飞牛那栏登录后写「管理」（进账号管理），其余源写「账号」。

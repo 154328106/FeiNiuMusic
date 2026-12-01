@@ -149,12 +149,45 @@ class MiguSource implements MusicSource {
     }
   }
 
-  /// 歌单广场（首页「歌单」入口）。id 形如 mgp:<歌单 id>。
+  Map<String, String>? _playlistTagIds;
+  final Map<String, String> _singerIds = {};
+
+  /// 歌单广场（首页「歌单」入口，默认「流行」）。id 形如 mgp:<歌单 id>。
   @override
   Future<List<SourcePlaylist>> playlists({int limit = 10}) async {
     final list = await _api.plazaPlaylists();
     return [
       for (final p in list.take(limit))
+        SourcePlaylist(id: 'mgp:${p.id}', name: p.name, coverId: p.pic),
+    ];
+  }
+
+  /// 歌单分类：热门 / 风格 / 语种 / 场景 / 主题 / 心情。
+  Future<Map<String, List<String>>> playlistCategoryGroups() async {
+    final tags = await _api.playlistTags();
+    final groups = <String, List<String>>{};
+    final ids = <String, String>{};
+    for (final entry in tags.entries) {
+      final names = <String>[];
+      for (final tag in entry.value) {
+        var label = tag.name;
+        if (ids.containsKey(label)) label = '${entry.key}·${tag.name}';
+        ids[label] = tag.id;
+        names.add(label);
+      }
+      if (names.isNotEmpty) groups[entry.key] = names;
+    }
+    _playlistTagIds = ids;
+    return groups;
+  }
+
+  Future<List<SourcePlaylist>> playlistsByCategory(String cat) async {
+    if (_playlistTagIds == null) await playlistCategoryGroups();
+    final tagId = _playlistTagIds?[cat];
+    if (tagId == null) return const [];
+    final list = await _api.plazaPlaylists(tagId: tagId);
+    return [
+      for (final p in list)
         SourcePlaylist(id: 'mgp:${p.id}', name: p.name, coverId: p.pic),
     ];
   }
@@ -264,19 +297,44 @@ class MiguSource implements MusicSource {
 
   Future<List<SourcePlaylist>> artists({int limit = 30}) async {
     final covers = await _artistCovers.covers(_hotArtists);
+    final ids = await _resolveSingerIds();
     return [
       for (final a in _hotArtists)
-        SourcePlaylist(id: 'mga:$a', name: a, coverId: covers[a]),
+        SourcePlaylist(
+          id: ids[a] != null ? 'mga:${ids[a]}' : 'mga:$a',
+          name: a,
+          coverId: covers[a],
+        ),
     ];
+  }
+
+  Future<Map<String, String>> _resolveSingerIds() async {
+    final missing = [
+      for (final name in _hotArtists)
+        if (!_singerIds.containsKey(name)) name,
+    ];
+    for (var i = 0; i < missing.length; i += 4) {
+      final batch = missing.skip(i).take(4);
+      await Future.wait([
+        for (final name in batch)
+          () async {
+            final hit = await _api.findSinger(name);
+            if (hit != null) _singerIds[name] = hit.id;
+          }(),
+      ]);
+    }
+    return _singerIds;
   }
 
   @override
   Future<List<SongEntity>> playlistSongs(String playlistId) async {
-    // 歌手条目：id 形如 mga:<歌手名>，点进去搜该歌手的歌。
+    // 歌手：mga:<歌手 id> 取这个歌手的歌。旧入口是歌手名，不是纯数字就按名字搜。
     if (playlistId.startsWith('mga:')) {
-      final name = playlistId.substring(4);
+      final key = playlistId.substring(4);
       try {
-        final songs = await _api.search(name, limit: 50);
+        final songs = RegExp(r'^\d+$').hasMatch(key)
+            ? await _api.artistSongs(key)
+            : await _api.search(key, limit: 50);
         return [for (final s in songs) MiguPlaybackService.toSongEntity(s)];
       } catch (e) {
         debugPrint('[MiguSource] artist songs error: $e');

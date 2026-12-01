@@ -22,6 +22,7 @@ import '../feiniu/account_store.dart';
 import '../kugou/kugou_auth.dart';
 import '../lxscript/lx_source_manager.dart';
 import '../migu/migu_auth.dart';
+import '../kuwo/kuwo_auth.dart';
 import '../netease/netease_api_client.dart';
 import '../qq/qq_auth.dart';
 import '../unblock/unblock_source.dart';
@@ -435,6 +436,7 @@ class BackupService {
       QQAuth.instance.reloadFromStorage,
       KugouAuth.instance.reloadFromStorage,
       MiguAuth.instance.reloadFromStorage,
+      KuwoAuth.instance.reloadFromStorage,
       UnblockSourceService.instance.reloadFromStorage,
       LxSourceManager.instance.reloadFromStorage,
       // 网易源按账号缓存了 uid / 「我喜欢」歌单 id，还原后要按新登录态重新取

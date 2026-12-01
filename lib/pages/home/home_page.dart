@@ -982,7 +982,12 @@ class _HomePageState extends State<HomePage>
           icon: Icons.people_rounded,
           label: '歌手',
           accent: const Color(0xFF14B8A6),
-          onTap: () => _openSourcePlaylists('热门歌手', source.artists),
+          onTap: () => _openSourcePlaylists(
+            '歌手',
+            source.artists,
+            categoriesLoader: source.artistCategoryGroups,
+            categoryLoader: source.artistsByCategory,
+          ),
         ),
         HomeShortcutItem(
           icon: Icons.queue_music_rounded,
@@ -991,6 +996,8 @@ class _HomePageState extends State<HomePage>
           onTap: () => _openSourcePlaylists(
             '${source.label}歌单',
             () => source.playlists(limit: 30),
+            categoriesLoader: source.playlistCategoryGroups,
+            categoryLoader: source.playlistsByCategory,
           ),
         ),
         _localShortcut(),
@@ -1018,6 +1025,8 @@ class _HomePageState extends State<HomePage>
           onTap: () => _openSourcePlaylists(
             '${source.label}歌单',
             () => source.playlists(limit: 30),
+            categoriesLoader: source.playlistCategoryGroups,
+            categoryLoader: source.playlistsByCategory,
           ),
         ),
         _localShortcut(),

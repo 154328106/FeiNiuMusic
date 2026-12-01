@@ -1,3 +1,20 @@
+/// 登录后自己的歌单。
+class KuwoUserPlaylist {
+  const KuwoUserPlaylist({
+    required this.id,
+    required this.name,
+    required this.favorite,
+    this.pic,
+  });
+
+  final String id;
+  final String name;
+
+  /// 「我喜欢」那张，用来填首页收藏。
+  final bool favorite;
+  final String? pic;
+}
+
 /// 酷我一首歌的最小模型。
 class KuwoSong {
   const KuwoSong({

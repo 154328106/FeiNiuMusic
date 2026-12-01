@@ -3,17 +3,16 @@ import 'package:flutter/material.dart';
 import '../../state/song_source.dart';
 import '../../state/song_state.dart';
 import '../kuwo/kuwo_api_client.dart';
+import '../kuwo/kuwo_auth.dart';
 import '../kuwo/kuwo_models.dart';
 import '../kuwo/kuwo_playback_service.dart';
 import '../played_song_cache.dart';
-import 'artist_cover_cache.dart';
 import 'music_source.dart';
 
-/// 酷我音乐源（MVP：搜索 + 榜单 + 播放）。
+/// 酷我音乐源。
 ///
-/// 无需登录即可用（公开搜索/榜单接口）。首页流用「飙升榜」充当推荐；播放地址
-/// 由 [KuwoPlaybackService] 解析（海棠 / 解灰 / antiserver）。歌单、登录（会员
-/// 高音质）留待后续。
+/// 榜单、歌单广场、歌手目录不用登录。登录后能看自己的歌单，首页收藏读「我喜欢」。
+/// 播放地址由 [KuwoPlaybackService] 解析（海棠 / 解灰 / antiserver），不读登录态。
 class KuwoSource implements MusicSource {
   KuwoSource._();
   static final KuwoSource instance = KuwoSource._();
@@ -122,8 +121,19 @@ class KuwoSource implements MusicSource {
   Future<List<SongEntity>> fullFeed(HomeFeed kind, {required int limit}) async {
     switch (kind) {
       case HomeFeed.favorites:
-        // 未接登录，无收藏。
-        return const [];
+        await KuwoAuth.instance.ensureLoaded();
+        if (!KuwoAuth.instance.isLoggedIn.value) return const [];
+        final lists = await _api.userPlaylists();
+        KuwoUserPlaylist? fav;
+        for (final list in lists) {
+          if (list.favorite) {
+            fav = list;
+            break;
+          }
+        }
+        if (fav == null) return const [];
+        final songs = await _api.userPlaylistSongs(fav.id, limit: limit);
+        return [for (final s in songs) KuwoPlaybackService.toSongEntity(s)];
       case HomeFeed.recentPlayed:
         await PlayedSongCache.instance.ensureLoaded();
         return PlayedSongCache.instance.recent(
@@ -145,8 +155,23 @@ class KuwoSource implements MusicSource {
     ];
   }
 
-  /// 不往排行榜里放的：学习机榜、儿童故事（是有声书，不是歌）。
-  static const Set<String> _skipCharts = {'340', '344'};
+  /// 不往排行榜里放的：儿童故事、相声（是有声内容，不是歌）。
+  static const Set<String> _skipCharts = {'344', '291'};
+
+  Map<String, String>? _playlistTagIds;
+
+  static const List<({String id, String name})> _artistRegions = [
+    (id: '1', name: '华语男'),
+    (id: '2', name: '华语女'),
+    (id: '3', name: '华语组合'),
+    (id: '4', name: '日韩男'),
+    (id: '5', name: '日韩女'),
+    (id: '6', name: '日韩组合'),
+    (id: '7', name: '欧美男'),
+    (id: '8', name: '欧美女'),
+    (id: '9', name: '欧美组合'),
+    (id: '10', name: '其他'),
+  ];
 
   /// 排行榜（首页「排行榜」入口）。id 形如 kwt:<榜单 id>。目录拿不到时至少
   /// 给几个常用榜。
@@ -167,78 +192,114 @@ class KuwoSource implements MusicSource {
     ];
   }
 
-  /// 热门歌手（首页「歌手」入口用）。酷我没有免签名的热门歌手榜，用一组常见
-  /// 歌手充当；点进去是该歌手的歌（r.s 搜索，带封面）。
-  static const List<String> _hotArtists = [
-    '周杰伦',
-    '林俊杰',
-    '邓紫棋',
-    '薛之谦',
-    '陈奕迅',
-    '毛不易',
-    '李荣浩',
-    '张学友',
-    '王菲',
-    '李健',
-    '赵雷',
-    '陈粒',
-    '周深',
-    '张杰',
-    '汪苏泷',
-    '许嵩',
-    '李宇春',
-    '华晨宇',
-    '邓丽君',
-    '刘德华',
-  ];
-
-  // 歌手名 → 头像，存本地；第一次最多等 1.2 秒，剩下的后台补（见 ArtistCoverCache）。
-  // 并发 6：一次并发 20 个会把 kuwo r.s 打到丢请求，表现为封面时有时无。
-  late final ArtistCoverCache _artistCovers = ArtistCoverCache(
-    'kuwo.artistCovers.v1',
-    _firstCover,
-    concurrency: 6,
-  );
-
-  Future<String?> _firstCover(String name) async {
-    try {
-      final s = await _api.search(name, limit: 5);
-      for (final song in s) {
-        if (song.coverUrl != null && song.coverUrl!.isNotEmpty) {
-          return song.coverUrl;
-        }
+  /// 歌单分类（主题 / 心情 / 场景 / 年代 / 曲风 / 语言）。登录后多一组「账号」。
+  Future<Map<String, List<String>>> playlistCategoryGroups() async {
+    final tags = await _api.playlistTags();
+    final groups = <String, List<String>>{};
+    await KuwoAuth.instance.ensureLoaded();
+    if (KuwoAuth.instance.isLoggedIn.value) {
+      groups['账号'] = const ['我的歌单'];
+    }
+    final ids = <String, String>{};
+    for (final entry in tags.entries) {
+      final names = <String>[];
+      for (final tag in entry.value) {
+        var label = tag.name;
+        if (ids.containsKey(label)) label = '${entry.key}·${tag.name}';
+        ids[label] = tag.id;
+        names.add(label);
       }
-    } catch (_) {}
-    return null;
+      if (names.isNotEmpty) groups[entry.key] = names;
+    }
+    _playlistTagIds = ids;
+    return groups;
   }
 
-  Future<List<SourcePlaylist>> artists({int limit = 30}) async {
-    final covers = await _artistCovers.covers(_hotArtists);
+  Future<List<SourcePlaylist>> playlistsByCategory(String cat) async {
+    if (cat == '我的歌单') {
+      final lists = await _api.userPlaylists();
+      return [
+        for (final p in lists)
+          SourcePlaylist(id: 'kwu:${p.id}', name: p.name, coverId: p.pic),
+      ];
+    }
+    final id = _playlistTagIds?[cat];
+    if (id == null) {
+      await playlistCategoryGroups();
+    }
+    final tagId = _playlistTagIds?[cat];
+    if (tagId == null) return const [];
+    final list = await _api.playlistsByTag(tagId, limit: 30);
     return [
-      for (final a in _hotArtists)
-        SourcePlaylist(id: 'kwa:$a', name: a, coverId: covers[a]),
+      for (final p in list)
+        SourcePlaylist(id: 'kwp:${p.id}', name: p.name, coverId: p.pic),
+    ];
+  }
+
+  /// 歌手分类。地区是官方 category，字母是 prefix。
+  Future<Map<String, List<String>>> artistCategoryGroups() async => {
+        '地区': [for (final c in _artistRegions) c.name],
+        '字母': [
+          for (final c in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')) c,
+        ],
+      };
+
+  Future<List<SourcePlaylist>> artists({int limit = 60}) =>
+      _artists(category: '0', limit: limit);
+
+  Future<List<SourcePlaylist>> artistsByCategory(String cat) {
+    for (final region in _artistRegions) {
+      if (region.name == cat) {
+        return _artists(category: region.id);
+      }
+    }
+    if (cat.length == 1) return _artists(prefix: cat);
+    return artists();
+  }
+
+  Future<List<SourcePlaylist>> _artists({
+    String category = '0',
+    String prefix = '',
+    int limit = 60,
+  }) async {
+    final list = await _api.artists(
+      category: category,
+      prefix: prefix,
+      limit: limit,
+    );
+    return [
+      for (final a in list)
+        if (a.name.isNotEmpty)
+          SourcePlaylist(id: 'kwa:${a.id}', name: a.name, coverId: a.pic),
     ];
   }
 
   @override
   Future<List<SongEntity>> playlistSongs(String playlistId) async {
-    // 歌手条目：id 形如 kwa:<歌手名>，点进去搜该歌手的歌。
+    // 歌手：kwa:<歌手 id>。旧入口曾用歌手名，不是纯数字就按名字搜。
     if (playlistId.startsWith('kwa:')) {
-      final name = playlistId.substring(4);
+      final key = playlistId.substring(4);
       try {
-        final songs = await _api.search(name, limit: 50);
+        final songs = RegExp(r'^\d+$').hasMatch(key)
+            ? await _api.artistSongs(key)
+            : await _api.search(key, limit: 50);
         return [for (final s in songs) KuwoPlaybackService.toSongEntity(s)];
       } catch (e) {
         debugPrint('[KuwoSource] artist songs error: $e');
         return const [];
       }
     }
-    // 榜单：kwt:<榜单 id>；歌单：kwp:<歌单 id>。
+    // 自己的歌单：kwu:<歌单 id>，要登录态。
+    if (playlistId.startsWith('kwu:')) {
+      final songs = await _api.userPlaylistSongs(playlistId.substring(4));
+      return [for (final s in songs) KuwoPlaybackService.toSongEntity(s)];
+    }
+    // 榜单：kwt:<榜单 id>，官方每榜 300 首。歌单：kwp:<歌单 id>。
     if (playlistId.startsWith('kwt:') || playlistId.startsWith('kwp:')) {
       final id = playlistId.substring(4);
       final songs = playlistId.startsWith('kwt:')
-          ? await _api.bangSongs(id, limit: 100)
-          : await _api.playlistSongs(id, limit: 100);
+          ? await _api.bangSongs(id)
+          : await _api.playlistSongs(id);
       return [for (final s in songs) KuwoPlaybackService.toSongEntity(s)];
     }
     return const [];

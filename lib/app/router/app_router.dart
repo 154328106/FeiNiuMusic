@@ -42,6 +42,7 @@ import '../../pages/search/search_tab.dart';
 import '../../pages/netease/netease_login_page.dart';
 import '../../pages/kugou/kugou_login_page.dart';
 import '../../pages/migu/migu_login_page.dart';
+import '../../pages/kuwo/kuwo_login_page.dart';
 import '../../pages/qq/qq_login_page.dart';
 import '../../pages/netease/netease_search_page.dart';
 import '../../pages/songs/batch_match_page.dart';
@@ -97,6 +98,7 @@ class AppRoutes {
   static const qqLogin = '/qq/login';
   static const kugouLogin = '/kugou/login';
   static const miguLogin = '/migu/login';
+  static const kuwoLogin = '/kuwo/login';
   static const unblockSource = '/settings/unblock-source';
 }
 
@@ -156,6 +158,7 @@ class AppRouter {
     AppRoutes.qqLogin: (_) => const QQLoginPage(),
     AppRoutes.kugouLogin: (_) => const KugouLoginPage(),
     AppRoutes.miguLogin: (_) => const MiguLoginPage(),
+    AppRoutes.kuwoLogin: (_) => const KuwoLoginPage(),
     AppRoutes.unblockSource: (_) => const UnblockSourcePage(),
   };
 }
