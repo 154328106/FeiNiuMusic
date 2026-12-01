@@ -171,6 +171,7 @@ class KuwoAuth {
         'uid',
         'userid',
         'userId',
+        'loginUid',
         'netid',
         'kuwoId',
       ]);
@@ -178,6 +179,7 @@ class KuwoAuth {
         'sid',
         'sessionid',
         'sessionId',
+        'loginSid',
         'session',
       ]);
       if (uid.isEmpty || sid.isEmpty) {

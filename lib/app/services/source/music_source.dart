@@ -98,6 +98,19 @@ abstract class MusicSource {
   /// 歌单内的歌曲。
   Future<List<SongEntity>> playlistSongs(String playlistId);
 
+  /// 歌单歌曲，每多拿到一页就回调一次。默认等全部到齐再回调。
+  ///
+  /// 榜单一页就要一次请求，等 300 首齐了再画，第一次会把界面卡住。
+  /// 源可以先把第一页交出来。
+  Future<List<SongEntity>> playlistSongsProgressive(
+    String playlistId,
+    void Function(List<SongEntity> songs) onUpdate,
+  ) async {
+    final songs = await playlistSongs(playlistId);
+    onUpdate(songs);
+    return songs;
+  }
+
   /// 起播前的预处理，默认原样返回。
   ///
   /// 公网源（网易云 / QQ）必须重写：它们的播放地址是带签名的临时链接，

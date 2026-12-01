@@ -922,7 +922,12 @@ class _HomePageState extends State<HomePage>
           icon: Icons.people_rounded,
           label: '歌手',
           accent: const Color(0xFF14B8A6),
-          onTap: () => _openSourcePlaylists('热门歌手', source.artists),
+          onTap: () => _openSourcePlaylists(
+            '歌手',
+            source.artists,
+            categoriesLoader: source.artistCategoryGroups,
+            categoryLoader: source.artistsByCategory,
+          ),
         ),
         HomeShortcutItem(
           icon: Icons.queue_music_rounded,
@@ -1214,20 +1219,8 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  /// 飞牛走原有的收藏页 / 最近播放页（分页、多选、删历史都在那里）；
-  /// 其它源没有对应能力，给一个通用的只读列表页。
-  void _openFeedPage(HomeFeed kind, String title, String feiniuRoute) {
-    if (_source.id == 'feiniu') {
-      Navigator.of(context).pushNamed(feiniuRoute);
-      return;
-    }
-    Navigator.of(context).push(
-      buildAppPageRoute<void>((_) => SourceFeedPage(kind: kind, title: title)),
-    );
-  }
-
   void _openRecentPage() =>
-      _openFeedPage(HomeFeed.recentPlayed, '最近播放', AppRoutes.recent);
+      Navigator.pushNamed(context, AppRoutes.listeningStats);
 
   // 收藏改成「本地为主」：所有源都走统一的本地收藏页（本地全部 + 当前源云端，
   // 带本地/云端标签），不再分飞牛云端页 / 其它源只读页。
@@ -1321,14 +1314,6 @@ class _HomePageState extends State<HomePage>
   static const ScrollPhysics _homeScrollPhysics = AlwaysScrollableScrollPhysics(
     parent: ClampingScrollPhysics(),
   );
-
-  void _playFromList(List<SongEntity> songs, _HomePlaySource source) {
-    if (songs.isEmpty) {
-      _playRoam();
-      return;
-    }
-    unawaited(_playListWithFullFetch(songs, source, playIndex: 0));
-  }
 
   /// 从首页歌曲行播放：队列用完整列表（若已拉过完整列表则直接复用）。
   void _playHomeSong(
@@ -1499,18 +1484,7 @@ class _HomePageState extends State<HomePage>
               // 大布局（平板/TV/Windows）与手机版用同一套按源自适应的入口；
               // 飞牛那套（排行榜/歌单/歌手/本地）见 _shortcutItems()。
               shortcutItems: _shortcutItems(),
-              recentSongs: _recentSongs.value,
-              onPlayRecent: () => _playFromList(
-                _recentSongs.value,
-                _HomePlaySource.recentHistory,
-              ),
               onOpenRecent: _openRecentPage,
-              onTapRecent: (song) => _playHomeSong(
-                song,
-                _recentSongs.value,
-                _HomePlaySource.recentHistory,
-              ),
-              onLongPressRecent: _showSongDetail,
               playlists: _playlists.value,
               onOpenPlaylists: _openPlaylistsPage,
               onTapPlaylist: _openPlaylistDetail,
@@ -1600,7 +1574,7 @@ class _HomePageState extends State<HomePage>
                   HomeQuickAction(
                     icon: Icons.history_rounded,
                     title: '最近播放',
-                    subtitle: '接着上次听',
+                    subtitle: '播放数据',
                     accent: const Color(0xFF14B8A6),
                     onTap: _openRecentPage,
                   ),

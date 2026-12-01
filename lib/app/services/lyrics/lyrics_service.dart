@@ -212,6 +212,16 @@ class LyricsService {
 
   void _onSongChanged() {
     final song = _player.currentSong.value;
+    final snap = snapshot.value;
+    // 同一首在起播过程里会被再写一次（补上地址、时长）。这时如果重新拉歌词，
+    // 先回来的成功结果会因为序号对不上被丢掉，后回来的失败结果把界面写成
+    // 「暂无歌词」。已经在拉或已经有词，就别重开。
+    if (song != null &&
+        snap.song?.id == song.id &&
+        (snap.status == LyricsLoadStatus.loading ||
+            snap.status == LyricsLoadStatus.loaded)) {
+      return;
+    }
     _loadForSong(song);
   }
 
@@ -290,20 +300,27 @@ class LyricsService {
         }
 
         if (searched == null || searched.trim().isEmpty) {
-          snapshot.value = snapshot.value.copyWith(
-            status: LyricsLoadStatus.empty,
-            song: song,
-            model: null,
-            error: null,
-          );
-          await _syncLyriconSong(song, null);
-          if (_meizuEnabled) {
-            _meizuLastIndex = -1;
-            await MeizuLyricsService.stopLyric();
+          final cached = await _repo.loadCachedLrc(song.id);
+          if (seq != _loadSeq) return;
+          if (cached != null && cached.trim().isNotEmpty) {
+            lrc = cached;
+          } else {
+            snapshot.value = snapshot.value.copyWith(
+              status: LyricsLoadStatus.empty,
+              song: song,
+              model: null,
+              error: null,
+            );
+            await _syncLyriconSong(song, null);
+            if (_meizuEnabled) {
+              _meizuLastIndex = -1;
+              await MeizuLyricsService.stopLyric();
+            }
+            return;
           }
-          return;
+        } else {
+          lrc = searched;
         }
-        lrc = searched;
       }
 
       final model = LyricsParser.buildModelFromRaw(

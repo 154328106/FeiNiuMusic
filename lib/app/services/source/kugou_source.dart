@@ -39,7 +39,13 @@ class KugouSource implements MusicSource {
   List<KugouPlaylist>? _albumCache;
 
   /// 歌手缓存。作用同上 —— 歌手要走 singer/song。
+  /// 点过的分类都记在 [_knownSingers]，不然换了分类再点歌手会被当成榜单。
   List<KugouPlaylist>? _singerCache;
+  final Set<int> _knownSingers = {};
+  final Map<String, List<SourcePlaylist>> _artistCache = {};
+
+  /// 曲目缓存。第二次点进同一个榜 / 歌单不再整页转圈。
+  final Map<int, List<SongEntity>> _songListCache = {};
 
   /// 云端歌单缓存。首页歌单区块和「我喜欢」都从这份里取，避免同一次加载
   /// 里把 get_all_list 请求两遍。
@@ -84,6 +90,9 @@ class KugouSource implements MusicSource {
     _plazaCache = null;
     _albumCache = null;
     _singerCache = null;
+    _knownSingers.clear();
+    _artistCache.clear();
+    _songListCache.clear();
     _cloudCache = null;
     _favoriteCache = null;
     _songInflight = null;
@@ -144,21 +153,65 @@ class KugouSource implements MusicSource {
     }
   }
 
-  /// 歌手浏览（按人气）。免登录。点进去按歌手取歌。
-  Future<List<SourcePlaylist>> artists({int limit = 30}) async {
+  static const List<({int type, int sex, String name})> _artistFilters = [
+    (type: 1, sex: 1, name: '华语男'),
+    (type: 1, sex: 2, name: '华语女'),
+    (type: 1, sex: 3, name: '华语组合'),
+    (type: 2, sex: 1, name: '欧美男'),
+    (type: 2, sex: 2, name: '欧美女'),
+    (type: 2, sex: 3, name: '欧美组合'),
+    (type: 3, sex: 1, name: '日韩男'),
+    (type: 3, sex: 2, name: '日韩女'),
+    (type: 3, sex: 3, name: '日韩组合'),
+    (type: 4, sex: 0, name: '其他'),
+  ];
+
+  /// 歌手浏览。默认人气榜，右上角可以按地区和性别筛选。
+  Future<List<SourcePlaylist>> artists({int limit = 60}) =>
+      _artists(limit: limit);
+
+  Future<Map<String, List<String>>> artistCategoryGroups() async => {
+        '地区': [for (final c in _artistFilters) c.name],
+      };
+
+  Future<List<SourcePlaylist>> artistsByCategory(String cat) {
+    for (final filter in _artistFilters) {
+      if (filter.name == cat) {
+        return _artists(type: filter.type, sextype: filter.sex, cacheKey: cat);
+      }
+    }
+    return artists();
+  }
+
+  Future<List<SourcePlaylist>> _artists({
+    int limit = 60,
+    int type = 0,
+    int sextype = 0,
+    String cacheKey = '热门',
+  }) async {
+    final cached = _artistCache[cacheKey];
+    if (cached != null) return cached;
     try {
-      final cached = _singerCache;
-      final list = cached ?? await _api.singerList(limit: limit);
-      _singerCache = list;
-      return [
-        for (final s in list)
+      final list = await _api.singerList(
+        limit: limit,
+        type: type,
+        sextype: sextype,
+      );
+      final mapped = <SourcePlaylist>[];
+      for (final s in list) {
+        _knownSingers.add(s.id);
+        mapped.add(
           SourcePlaylist(
             id: '$id:${s.id}',
             name: s.name,
             coverId: s.coverUrl,
             trackCount: s.trackCount,
           ),
-      ];
+        );
+      }
+      _singerCache = list;
+      if (mapped.isNotEmpty) _artistCache[cacheKey] = mapped;
+      return mapped;
     } on KugouApiException catch (e) {
       lastError = '歌手读取失败：${e.message}';
       debugPrint('[KugouSource] artists error: ${e.message}');
@@ -367,36 +420,63 @@ class KugouSource implements MusicSource {
   }
 
   @override
-  Future<List<SongEntity>> playlistSongs(String playlistId) async {
+  Future<List<SongEntity>> playlistSongs(String playlistId) =>
+      playlistSongsProgressive(playlistId, (_) {});
+
+  @override
+  Future<List<SongEntity>> playlistSongsProgressive(
+    String playlistId,
+    void Function(List<SongEntity> songs) onUpdate,
+  ) async {
     final raw = playlistId.startsWith('$id:')
         ? playlistId.substring(id.length + 1)
         : playlistId;
     final listId = int.tryParse(raw);
     if (listId == null) return const [];
+    final cached = _songListCache[listId];
+    if (cached != null) {
+      onUpdate(cached);
+      return cached;
+    }
     try {
-      // 云端歌单 / 榜单 / 歌单广场 / 新碟是四套接口，按 id 在哪份缓存里
-      // 出现来分。挨个判而不是靠 id 范围猜：这几套编号各自独立，撞不上，
-      // 但一旦分错就是拿到空列表，表现成「点进去是空的」，很难归因。
-      final plaza = _plazaCache ?? const <KugouPlaylist>[];
-      final albums = _albumCache ?? const <KugouPlaylist>[];
-      final singers = _singerCache ?? const <KugouPlaylist>[];
-      final cloud = _cloudCache ?? const <KugouPlaylist>[];
-      final List<KugouSong> songs;
-      if (singers.any((p) => p.id == listId)) {
-        songs = await _api.singerSongs(listId, limit: 100);
-      } else if (albums.any((p) => p.id == listId)) {
-        songs = await _api.albumSongs(listId, limit: 100);
-      } else if (plaza.any((p) => p.id == listId)) {
-        songs = await _api.specialSongs(listId, limit: 100);
-      } else if (cloud.any((p) => p.id == listId)) {
-        songs = await _api.userPlaylistSongs(listId);
-      } else {
-        songs = await _api.rankSongs(listId, limit: 100);
-      }
-      return [for (final s in songs) KugouPlaybackService.toSongEntity(s)];
+      final songs = await _songsFor(listId, onUpdate);
+      if (songs.isNotEmpty) _songListCache[listId] = songs;
+      onUpdate(songs);
+      return songs;
     } on KugouApiException catch (e) {
       debugPrint('[KugouSource] playlistSongs error: ${e.message}');
       return const [];
     }
+  }
+
+  Future<List<SongEntity>> _songsFor(
+    int listId,
+    void Function(List<SongEntity> songs) onUpdate,
+  ) async {
+    List<SongEntity> map(List<KugouSong> songs) =>
+        [for (final s in songs) KugouPlaybackService.toSongEntity(s)];
+
+    final plaza = _plazaCache ?? const <KugouPlaylist>[];
+    final albums = _albumCache ?? const <KugouPlaylist>[];
+    final cloud = _cloudCache ?? const <KugouPlaylist>[];
+    if (_knownSingers.contains(listId) ||
+        (_singerCache ?? const <KugouPlaylist>[]).any((p) => p.id == listId)) {
+      return map(await _api.singerSongs(listId));
+    }
+    if (albums.any((p) => p.id == listId)) {
+      return map(await _api.albumSongs(listId, limit: 100));
+    }
+    if (plaza.any((p) => p.id == listId)) {
+      return map(await _api.specialSongs(listId, limit: 100));
+    }
+    if (cloud.any((p) => p.id == listId)) {
+      return map(await _api.userPlaylistSongs(listId));
+    }
+    final raw = await _api.rankSongs(
+      listId,
+      limit: 100,
+      onPage: (page) => onUpdate(map(page)),
+    );
+    return map(raw);
   }
 }

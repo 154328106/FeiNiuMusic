@@ -29,11 +29,7 @@ class HomeLargeLayout extends StatelessWidget {
   final bool heroIsPlaying;
   final VoidCallback onRefreshRoam;
   final List<HomeShortcutItem> shortcutItems;
-  final List<SongEntity> recentSongs;
-  final VoidCallback onPlayRecent;
   final VoidCallback onOpenRecent;
-  final ValueChanged<SongEntity> onTapRecent;
-  final ValueChanged<SongEntity>? onLongPressRecent;
   final List<FeiNiuPlaylist> playlists;
   final VoidCallback onOpenPlaylists;
   final void Function(FeiNiuPlaylist) onTapPlaylist;
@@ -58,11 +54,7 @@ class HomeLargeLayout extends StatelessWidget {
     this.heroIsPlaying = false,
     required this.onRefreshRoam,
     required this.shortcutItems,
-    required this.recentSongs,
-    required this.onPlayRecent,
     required this.onOpenRecent,
-    required this.onTapRecent,
-    this.onLongPressRecent,
     required this.playlists,
     required this.onOpenPlaylists,
     required this.onTapPlaylist,
@@ -145,13 +137,12 @@ class HomeLargeLayout extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       Expanded(
-                        child: recentSongs.isEmpty
-                            ? const _LargeEmpty(text: '暂无最近播放')
-                            : _LargeScrollableSongList(
-                                songs: recentSongs,
-                                onTap: onTapRecent,
-                                onLongPress: onLongPressRecent,
-                              ),
+                        child: InkWell(
+                          onTap: onOpenRecent,
+                          child: const Center(
+                            child: Text('听歌统计'),
+                          ),
+                        ),
                       ),
                     ],
                   ),

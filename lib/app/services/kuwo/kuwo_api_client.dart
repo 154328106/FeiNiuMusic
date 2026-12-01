@@ -157,22 +157,10 @@ class KuwoApiClient {
 
   /// 榜单（首页用）。bangId 93=飙升榜、16=热歌榜、158=新歌榜。
   ///
-  /// 先试 www（带完整封面）；www 现在基本被挡（见下方说明），不通就走
-  /// kbangserver + 逐首补封面（[bangSongs]），不再退到「搜热门歌手拼一锅」。
-  Future<List<KuwoSong>> rank({int bangId = 93, int limit = 30}) async {
-    try {
-      final data = await _www('/api/www/bang/bang/musicList', {
-        'bangId': bangId,
-        'pn': 1,
-        'rn': limit,
-      });
-      final list = _parseList(data?['musicList']);
-      if (list.isNotEmpty) return list;
-    } catch (e) {
-      debugPrint('[Kuwo] www 榜单异常：$e');
-    }
-    return bangSongs('$bangId', limit: limit);
-  }
+  /// www.kuwo.cn 这条 2026-12-02 设备日志里仍是
+  /// `The request is illegal!`，先打它会白等一轮。直接走 wapi。
+  Future<List<KuwoSong>> rank({int bangId = 93, int limit = 30}) =>
+      bangSongs('$bangId', limit: limit);
 
   // ---------------------------------------------------------------------
   // 2026-11-05：www.kuwo.cn/api/www/* 多了一层校验（要 Secret 头），榜单 / 歌手 /
@@ -269,7 +257,11 @@ class KuwoApiClient {
 
   /// 榜单里的歌。官方每榜 300 首，wapi 一页最多 30，翻页取满。
   /// wapi 不通再退回 kbangserver（不带封面，按歌补）。
-  Future<List<KuwoSong>> bangSongs(String bangId, {int limit = 300}) async {
+  Future<List<KuwoSong>> bangSongs(
+    String bangId, {
+    int limit = 300,
+    void Function(List<KuwoSong> soFar)? onPage,
+  }) async {
     try {
       final out = <KuwoSong>[];
       const page = 30;
@@ -282,6 +274,7 @@ class KuwoApiClient {
         final batch = _parseList(data is Map ? data['musicList'] : null);
         if (batch.isEmpty) break;
         out.addAll(batch);
+        onPage?.call(List<KuwoSong>.of(out));
         if (batch.length < page) break;
       }
       if (out.isNotEmpty) {
@@ -290,10 +283,14 @@ class KuwoApiClient {
     } catch (e) {
       debugPrint('[Kuwo] wapi 榜单歌异常：$e');
     }
-    return _bangSongsLegacy(bangId, limit: limit);
+    return _bangSongsLegacy(bangId, limit: limit, onPage: onPage);
   }
 
-  Future<List<KuwoSong>> _bangSongsLegacy(String bangId, {int limit = 100}) async {
+  Future<List<KuwoSong>> _bangSongsLegacy(
+    String bangId, {
+    int limit = 100,
+    void Function(List<KuwoSong> soFar)? onPage,
+  }) async {
     try {
       final res = await _dio.get<dynamic>(
         'http://kbangserver.kuwo.cn/ksong.s',
@@ -312,7 +309,9 @@ class KuwoApiClient {
       );
       final json = _decode(res.data);
       final songs = _parseList(json is Map ? json['musiclist'] : null);
-      return await _fillCovers(songs);
+      final page = songs.length <= limit ? songs : songs.sublist(0, limit);
+      onPage?.call(page);
+      return await _fillCovers(page);
     } catch (e) {
       debugPrint('[Kuwo] 榜单歌异常：$e');
       return const [];
@@ -443,11 +442,15 @@ class KuwoApiClient {
     return pic.startsWith('http') ? pic : null;
   }
 
-  /// 歌手的歌。一页 30，最多取 [limit] 首。
-  Future<List<KuwoSong>> artistSongs(String artistId, {int limit = 300}) async {
+  /// 歌手的歌。实测一页能到 60，少翻几页。每页回调一次，第一页到了就先画。
+  Future<List<KuwoSong>> artistSongs(
+    String artistId, {
+    int limit = 300,
+    void Function(List<KuwoSong> soFar)? onPage,
+  }) async {
     try {
       final out = <KuwoSong>[];
-      const page = 30;
+      const page = 60;
       for (var pn = 1; out.length < limit; pn++) {
         final data = await _wapi('/api/www/artist/artistMusic', {
           'artistid': artistId,
@@ -457,6 +460,7 @@ class KuwoApiClient {
         final batch = _parseList(data is Map ? data['list'] : null);
         if (batch.isEmpty) break;
         out.addAll(batch);
+        onPage?.call(List<KuwoSong>.of(out));
         if (batch.length < page) break;
       }
       return out.length <= limit ? out : out.sublist(0, limit);
@@ -467,7 +471,14 @@ class KuwoApiClient {
   }
 
   /// 歌单里的歌（nplserver，带封面）。按页取到 [limit]。
-  Future<List<KuwoSong>> playlistSongs(String pid, {int limit = 300}) async {
+  ///
+  /// 先把歌交出去，封面缺的再补。补封面以前卡在每一页前面，50 首一批、
+  /// 8 路并发，整张歌单还没画出来网络就已经打满。
+  Future<List<KuwoSong>> playlistSongs(
+    String pid, {
+    int limit = 300,
+    void Function(List<KuwoSong> soFar)? onPage,
+  }) async {
     try {
       final out = <KuwoSong>[];
       const page = 50;
@@ -490,10 +501,14 @@ class KuwoApiClient {
         final json = _decode(res.data);
         final batch = _parseList(json is Map ? json['musiclist'] : null);
         if (batch.isEmpty) break;
-        out.addAll(await _fillCovers(batch));
+        out.addAll(batch);
+        onPage?.call(List<KuwoSong>.of(out));
         if (batch.length < page) break;
       }
-      return out.length <= limit ? out : out.sublist(0, limit);
+      final clipped = out.length <= limit ? out : out.sublist(0, limit);
+      final filled = await _fillCovers(clipped);
+      if (!identical(filled, clipped)) onPage?.call(filled);
+      return filled;
     } catch (e) {
       debugPrint('[Kuwo] 歌单歌异常：$e');
       return const [];
@@ -511,8 +526,8 @@ class KuwoApiClient {
             !_coverCache.containsKey(s.rid))
           s.rid,
     ];
-    for (var i = 0; i < missing.length; i += 8) {
-      final batch = missing.skip(i).take(8).toList();
+    for (var i = 0; i < missing.length; i += 4) {
+      final batch = missing.skip(i).take(4).toList();
       await Future.wait([
         for (final rid in batch)
           () async {
@@ -545,12 +560,25 @@ class KuwoApiClient {
   }
 
   /// 歌词（LRC）。m.kuwo.cn 的 songinfoandlrc 偶发返回 data:null / status 301
-  /// （限流，连大热歌都会），重试一次大多能救。
-  Future<String?> lyric(String rid) async {
-    for (var attempt = 0; attempt < 2; attempt++) {
+  /// （限流，连大热歌都会）。同一首同时只会打一发，失败再隔一会试，
+  /// 避免播放刚开始那一下和歌词抢请求、先失败的那次把界面写成「暂无歌词」。
+  final Map<String, Future<String?>> _lyricInflight = {};
+
+  Future<String?> lyric(String rid) {
+    final existing = _lyricInflight[rid];
+    if (existing != null) return existing;
+    final future = _lyricWithRetry(rid);
+    _lyricInflight[rid] = future;
+    future.whenComplete(() => _lyricInflight.remove(rid));
+    return future;
+  }
+
+  Future<String?> _lyricWithRetry(String rid) async {
+    const waits = [Duration.zero, Duration(milliseconds: 700), Duration(milliseconds: 1400)];
+    for (final wait in waits) {
+      if (wait > Duration.zero) await Future<void>.delayed(wait);
       final lrc = await _lyricOnce(rid);
       if (lrc != null) return lrc;
-      await Future.delayed(const Duration(milliseconds: 450));
     }
     return null;
   }
@@ -575,7 +603,13 @@ class KuwoApiClient {
       final lrclist = (json is Map && json['data'] is Map)
           ? (json['data'] as Map)['lrclist']
           : null;
-      if (lrclist is! List || lrclist.isEmpty) return null;
+      if (lrclist is! List || lrclist.isEmpty) {
+        debugPrint(
+          '[Kuwo] 歌词空 rid=$rid status=${json is Map ? json['status'] : ''} '
+          'msg=${json is Map ? json['msg'] : ''}',
+        );
+        return null;
+      }
       final buf = StringBuffer();
       for (final line in lrclist) {
         if (line is! Map) continue;
@@ -643,51 +677,64 @@ class KuwoApiClient {
   }
 
   /// 登录账号的歌单（含「我喜欢」）。没登录或接口失败返回空。
+  ///
+  /// 先走 pl3_getuserlists。有的账号这个 op 回空，再试 getuserpl。
+  /// 列表可能在 plist / list / playlist，也可能再包一层 data。
   Future<List<KuwoUserPlaylist>> userPlaylists() async {
     final auth = KuwoAuth.instance;
     await auth.ensureLoaded();
     if (!auth.isLoggedIn.value) return const [];
     try {
-      final json = await _plsvc({
-        'op': 'pl3_getuserlists',
-        ..._plsAuth(auth),
-      });
-      final list = json is Map ? json['plist'] : null;
-      if (list is! List) return const [];
-      final out = <KuwoUserPlaylist>[];
-      for (final item in list) {
-        if (item is! Map) continue;
-        final j = item.cast<String, dynamic>();
-        final id = (j['id'] ?? j['pid'] ?? '').toString();
-        if (id.isEmpty || id == '0') continue;
-        final type = (j['type'] ?? '').toString().toUpperCase();
-        if (type.contains('RADIO')) continue;
-        final name = (j['name'] ?? j['title'] ?? j['plname'] ?? '歌单')
-            .toString()
-            .trim();
-        final pic = KuwoSong.upsize(
-          (j['pic'] ?? j['img'] ?? j['cover'] ?? '').toString(),
-        );
-        out.add(
-          KuwoUserPlaylist(
-            id: id,
-            name: name.isEmpty ? '歌单' : name,
-            favorite: type == 'MYFAVORITE' || name.contains('我喜欢'),
-            pic: pic.isEmpty ? null : pic,
-          ),
-        );
+      for (final op in const ['pl3_getuserlists', 'getuserpl']) {
+        final json = await _plsvc({'op': op, ..._plsAuth(auth)});
+        final parsed = _userPlaylistList(json);
+        if (parsed.isNotEmpty) return parsed;
       }
-      return out;
+      return const [];
     } catch (e) {
       debugPrint('[Kuwo] 我的歌单异常：$e');
       return const [];
     }
   }
 
+  List<KuwoUserPlaylist> _userPlaylistList(dynamic json) {
+    final root = json is Map ? json : null;
+    if (root == null) return const [];
+    final data = root['data'];
+    final bag = data is Map ? data : root;
+    final list = bag['plist'] ?? bag['list'] ?? bag['playlist'];
+    if (list is! List) return const [];
+    final out = <KuwoUserPlaylist>[];
+    for (final item in list) {
+      if (item is! Map) continue;
+      final j = item.cast<String, dynamic>();
+      final id = (j['id'] ?? j['pid'] ?? j['playlistid'] ?? '').toString();
+      if (id.isEmpty || id == '0' || id == 'null') continue;
+      final type = (j['type'] ?? '').toString().toUpperCase();
+      if (type.contains('RADIO')) continue;
+      final name = (j['name'] ?? j['title'] ?? j['plname'] ?? j['dissname'] ?? '歌单')
+          .toString()
+          .trim();
+      final picRaw = (j['pic'] ?? j['img'] ?? j['cover'] ?? j['imgurl'] ?? '')
+          .toString();
+      final pic = picRaw.isEmpty ? '' : KuwoSong.upsize(picRaw);
+      out.add(
+        KuwoUserPlaylist(
+          id: id,
+          name: name.isEmpty ? '歌单' : name,
+          favorite: type == 'MYFAVORITE' || name.contains('我喜欢'),
+          pic: pic.isEmpty ? null : pic,
+        ),
+      );
+    }
+    return out;
+  }
+
   /// 自己歌单里的歌。公开歌单仍走 [playlistSongs]，这里要带登录态。
   Future<List<KuwoSong>> userPlaylistSongs(
     String pid, {
     int limit = 300,
+    void Function(List<KuwoSong> soFar)? onPage,
   }) async {
     final auth = KuwoAuth.instance;
     await auth.ensureLoaded();
@@ -716,6 +763,7 @@ class KuwoApiClient {
             added++;
           }
         }
+        if (added > 0) onPage?.call(List<KuwoSong>.of(out));
         if (added == 0 || batch.length < page) break;
       }
       return out.length <= limit ? out : out.sublist(0, limit);

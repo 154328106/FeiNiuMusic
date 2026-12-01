@@ -112,6 +112,9 @@ class _ArtworkWidgetState extends State<ArtworkWidget> with SignalsMixin {
           width: size,
           height: size,
           fit: BoxFit.cover,
+          memCacheWidth: (size * MediaQuery.devicePixelRatioOf(context))
+              .round()
+              .clamp(64, 960),
           // 真实封面解码成功 → 上报可用（供播放页判断是否旋转）
           imageBuilder: (context, imageProvider) {
             _report(true);

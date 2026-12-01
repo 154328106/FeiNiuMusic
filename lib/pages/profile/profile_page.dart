@@ -57,10 +57,6 @@ class ProfilePage extends StatelessWidget {
               // 账号管理卡已去掉：飞牛的登录/管理整合到「音乐来源」的飞牛那栏
               // （没连写「登录」、连上写「管理」，点进去就是原账号管理页）。
               const _MusicSourceSection(),
-              const SizedBox(height: 16),
-              // 「主题外观」已搬到设置页最上方。这里原来的位置改放「听歌统计」，
-              // 带一个和「音乐来源」同款、同字号的「| 听歌统计」分组标题。
-              const _StatsSection(),
             ],
           ),
           bottomNavIndex: useBottomNavigation ? 3 : null,
@@ -118,7 +114,8 @@ class _MusicSourceSection extends StatelessWidget {
               ),
             ),
             for (var i = 0; i < MusicSourceRegistry.all.length; i++) ...[
-              if (i > 0) const SizedBox(height: 10),
+              if (i > 0)
+                SizedBox(height: _sourceGap(MusicSourceRegistry.all[i - 1].id, MusicSourceRegistry.all[i].id)),
               _SourceBar(
                 source: MusicSourceRegistry.all[i],
                 selected: identical(MusicSourceRegistry.all[i], current),
@@ -140,6 +137,18 @@ class _MusicSourceSection extends StatelessWidget {
       },
     );
   }
+
+  /// 五个在线源彼此拉开一点。飞牛和它们之间保持原来的间距。
+  static const Set<String> _streamingIds = {
+    'kugou',
+    'kuwo',
+    'netease',
+    'qq',
+    'migu',
+  };
+
+  static double _sourceGap(String prev, String next) =>
+      _streamingIds.contains(prev) && _streamingIds.contains(next) ? 16 : 10;
 
   /// 点整行 = 切换到这个源。登录与否不影响切换：网易云不登录也能听
   /// 推荐新歌、推荐歌单和排行榜。登录走右侧那个单独的按钮。
@@ -545,128 +554,6 @@ class _SourceBar extends StatelessWidget {
                 ],
               ),
             ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 听歌统计入口卡。
-///
-/// 视觉语言对齐首页的功能卡（渐变底 + 圆形图标底座），让「我的」这一页
-/// 不至于从上到下全是同一种深色面板。
-/// 「听歌统计」分组：和「音乐来源」同款、同字号的「| 听歌统计」标题 + 渐变卡。
-class _StatsSection extends StatelessWidget {
-  const _StatsSection();
-
-  @override
-  Widget build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.tertiary;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(0, 0, 0, 8),
-          child: Row(
-            children: [
-              Container(
-                width: 4,
-                height: 14,
-                decoration: BoxDecoration(
-                  color: accent,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              const SizedBox(width: 7),
-              Text(
-                '听歌统计',
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  color: accent.withValues(alpha: 0.95),
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const _StatsCard(),
-      ],
-    );
-  }
-}
-
-class _StatsCard extends StatelessWidget {
-  const _StatsCard();
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final accent = scheme.tertiary;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(20),
-        onTap: () => Navigator.pushNamed(context, AppRoutes.listeningStats),
-        child: Ink(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                accent.withValues(alpha: 0.16),
-                accent.withValues(alpha: 0.05),
-              ],
-            ),
-            borderRadius: BorderRadius.circular(20),
-            border: appUnitBorder(context, accent: accent),
-          ),
-          padding: const EdgeInsets.fromLTRB(16, 16, 12, 16),
-          child: Row(
-            children: [
-              // 和「音乐来源」里酷狗/飞牛图标同款：40×40 圆角方块、无外圈，
-              // 这样位置和文字跟上面几行对齐。
-              ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: Image.asset(
-                  'assets/icon/TG.png',
-                  width: 40,
-                  height: 40,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) =>
-                      Icon(Icons.bar_chart_rounded, color: accent, size: 30),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      '听歌统计',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.2,
-                        color: scheme.onSurface,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '本地播放数据概览',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: scheme.onSurfaceVariant.withValues(alpha: 0.85),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Icon(
-                Icons.chevron_right_rounded,
-                color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
-              ),
-            ],
           ),
         ),
       ),

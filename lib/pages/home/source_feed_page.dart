@@ -98,7 +98,13 @@ class _SourceFeedPageState extends State<SourceFeedPage> {
     if (loader != null) {
       songs = await loader();
     } else if (playlistId != null) {
-      songs = await _source.playlistSongs(playlistId);
+      songs = await _source.playlistSongsProgressive(playlistId, (partial) {
+        if (!mounted) return;
+        setState(() {
+          _songs = partial;
+          _loading = false;
+        });
+      });
     } else if (_isFavoritesView) {
       songs = await _loadFavorites();
     } else {

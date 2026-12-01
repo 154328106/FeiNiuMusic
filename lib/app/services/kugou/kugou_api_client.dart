@@ -251,43 +251,71 @@ class KugouApiClient {
     return songs;
   }
 
-  /// 歌手列表（按人气）。免签名、免登录（实测总量 265 万）。
-  Future<List<KugouPlaylist>> singerList({int limit = 30}) async {
-    final json = await _getJson(
-      'https://mobilecdn.kugou.com/api/v3/singer/list'
-      '?page=1&pagesize=$limit',
-    );
-    final list = _at(json, ['data', 'info']) as List? ?? const [];
+  /// 歌手列表。免签名、免登录。
+  ///
+  /// [type]：0 不限，1 华语，2 欧美，3 日韩，4 其他。
+  /// [sextype]：0 不限，1 男，2 女，3 组合。
+  /// 不传筛选时保持原来的人气列表。按页取，别一次要太大。
+  Future<List<KugouPlaylist>> singerList({
+    int limit = 60,
+    int type = 0,
+    int sextype = 0,
+  }) async {
     final result = <KugouPlaylist>[];
-    for (final item in list.whereType<Map<String, dynamic>>()) {
-      final id = item['singerid'] as num?;
-      final name = item['singername']?.toString() ?? '';
-      if (id == null || name.isEmpty) continue;
-      var cover = item['imgurl']?.toString();
-      if (cover != null) cover = cover.replaceAll('{size}', '400');
-      result.add(
-        KugouPlaylist(
-          id: id.toInt(),
-          name: name,
-          coverUrl: (cover == null || cover.isEmpty) ? null : cover,
-          // songcount 这个接口里恒为 0，别指望它。
-          trackCount: 0,
-        ),
+    const pageSize = 30;
+    for (var page = 1; result.length < limit && page <= 3; page++) {
+      final filter = (type == 0 && sextype == 0)
+          ? ''
+          : '&type=$type&sextype=$sextype';
+      final json = await _getJson(
+        'https://mobilecdn.kugou.com/api/v3/singer/list'
+        '?page=$page&pagesize=$pageSize$filter',
       );
+      final list = _at(json, ['data', 'info']) as List? ?? const [];
+      var added = 0;
+      for (final item in list.whereType<Map<String, dynamic>>()) {
+        final id = item['singerid'] as num?;
+        final name = item['singername']?.toString() ?? '';
+        if (id == null || name.isEmpty) continue;
+        var cover = item['imgurl']?.toString();
+        if (cover != null) cover = cover.replaceAll('{size}', '400');
+        result.add(
+          KugouPlaylist(
+            id: id.toInt(),
+            name: name,
+            coverUrl: (cover == null || cover.isEmpty) ? null : cover,
+            trackCount: 0,
+          ),
+        );
+        added++;
+        if (result.length >= limit) break;
+      }
+      if (added == 0 || list.length < pageSize) break;
     }
-    debugPrint('[Kugou] 歌手 ${result.length} 位');
+    debugPrint('[Kugou] 歌手 ${result.length} 位 type=$type sex=$sextype');
     return result;
   }
 
-  /// 某个歌手的歌。
-  Future<List<KugouSong>> singerSongs(int singerId, {int limit = 60}) async {
-    final json = await _getJson(
-      'https://mobilecdn.kugou.com/api/v3/singer/song'
-      '?singerid=$singerId&page=1&pagesize=$limit',
-    );
-    final songs = _toSongs(_at(json, ['data', 'info']) as List?);
-    debugPrint('[Kugou] 歌手 $singerId 取到 ${songs.length} 首');
-    return songs;
+  /// 某个歌手的歌。按页取，一页大约 30。
+  Future<List<KugouSong>> singerSongs(int singerId, {int limit = 120}) async {
+    final seen = <String>{};
+    final songs = <KugouSong>[];
+    final pages = (limit / 30).ceil().clamp(1, 4);
+    for (var page = 1; page <= pages && songs.length < limit; page++) {
+      final json = await _getJson(
+        'https://mobilecdn.kugou.com/api/v3/singer/song'
+        '?singerid=$singerId&page=$page&pagesize=30',
+      );
+      final batch = _toSongs(_at(json, ['data', 'info']) as List?);
+      if (batch.isEmpty) break;
+      for (final song in batch) {
+        if (seen.add(song.hash)) songs.add(song);
+      }
+      if (batch.length < 30) break;
+    }
+    final clipped = songs.length <= limit ? songs : songs.sublist(0, limit);
+    debugPrint('[Kugou] 歌手 $singerId 取到 ${clipped.length} 首');
+    return clipped;
   }
 
   /// 每日推荐。**免登录就给 30 首**（2026-09-16 实测，mid 传假设备也照给）。
@@ -345,9 +373,12 @@ class KugouApiClient {
     return songs;
   }
 
-  /// 榜单内的歌。
-  Future<List<KugouSong>> rankSongs(int rankId, {int limit = 60}) async {
-    // 一页只有 30 首，翻到够为止（榜单本身也就几页）。
+  /// 榜单内的歌。一页大约 30 首，凑够 [limit] 为止。每页回调一次。
+  Future<List<KugouSong>> rankSongs(
+    int rankId, {
+    int limit = 60,
+    void Function(List<KugouSong> soFar)? onPage,
+  }) async {
     final seen = <String>{};
     final songs = <KugouSong>[];
     for (var page = 1; page <= 4 && songs.length < limit; page++) {
@@ -360,6 +391,7 @@ class KugouApiClient {
       for (final song in batch) {
         if (seen.add(song.hash)) songs.add(song);
       }
+      onPage?.call(List<KugouSong>.of(songs));
     }
     return songs.length <= limit ? songs : songs.sublist(0, limit);
   }

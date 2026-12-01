@@ -261,8 +261,6 @@ class _SourcePlaylistsPageState extends State<SourcePlaylistsPage> {
                 child: (coverId == null || coverId.isEmpty)
                     ? ColoredBox(color: scheme.surfaceContainerHighest)
                     : CachedNetworkImage(
-                        // 与 ArtworkWidget 同一套判断：非飞牛的源存的就是
-                        // 公网直链，直接用，也不能带飞牛的鉴权头。
                         imageUrl: coverId.startsWith('http')
                             ? coverId
                             : FeiNiuApiClient.instance.coverUrl(
@@ -273,6 +271,7 @@ class _SourcePlaylistsPageState extends State<SourcePlaylistsPage> {
                             ? null
                             : FeiNiuApiClient.imageAuthHeaders(),
                         fit: BoxFit.cover,
+                        memCacheWidth: 480,
                         placeholder: (_, _) =>
                             ColoredBox(color: scheme.surfaceContainerHighest),
                         errorWidget: (_, _, _) =>
