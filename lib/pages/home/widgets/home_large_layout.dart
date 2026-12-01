@@ -217,7 +217,7 @@ class HomeLargeLayout extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                HomeSectionHeader(title: '推荐歌单', onViewAll: onOpenPlaylists),
+                HomeSectionHeader(title: '我的歌单', onViewAll: onOpenPlaylists),
                 const SizedBox(height: 4),
                 _LargeScrollablePlaylistRow(
                   playlists: playlists,

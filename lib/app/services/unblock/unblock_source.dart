@@ -91,6 +91,14 @@ class UnblockSourceService {
   static final UnblockSourceService instance = UnblockSourceService._();
 
   static const String _prefsKey = 'unblock.source.config';
+  static const String _prefsLianlanRevision = 'unblock.source.lianlanKeysRevision';
+
+  /// 用户自己的聆澜密钥。旧的内置密钥不再使用，启动时写进音源配置。
+  static const List<String> _lianlanKeys = [
+    'CERU_KEY-10B7E291-1581-4225-B0FF-8F384DDE265F',
+    'CERU_KEY-D8EDAD40-5298-4F07-8477-C38A4E72A41D',
+  ];
+  static const int _lianlanKeysRevision = 1;
   static const String _prefsPreferredKey = 'unblock.source.preferredKeyIndex';
   static const String _prefsPreferLxKey = 'unblock.source.preferLx';
 
@@ -256,10 +264,18 @@ class UnblockSourceService {
       // （单元测试、binding 未初始化）里白白去碰 connectivity 插件。
       if (cellularDowngradeEnabled.value) _watchConnectivity();
       final raw = prefs.getString(_prefsKey);
-      if (raw == null || raw.isEmpty) return;
-      final decoded = jsonDecode(raw);
-      if (decoded is Map<String, Object?>) {
-        config.value = UnblockSourceConfig.fromJson(decoded);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, Object?>) {
+          config.value = UnblockSourceConfig.fromJson(decoded);
+        }
+      }
+      final revision = prefs.getInt(_prefsLianlanRevision) ?? 0;
+      if (revision < _lianlanKeysRevision) {
+        final next = config.value.copyWith(apiKeys: _lianlanKeys, enabled: true);
+        config.value = next;
+        await prefs.setString(_prefsKey, jsonEncode(next.toJson()));
+        await prefs.setInt(_prefsLianlanRevision, _lianlanKeysRevision);
       }
     } catch (_) {
       // 存档坏了就当没配过，别卡住启动。

@@ -1089,7 +1089,7 @@ class _PlaylistSheetState extends State<_PlaylistSheet> {
                                   const SizedBox(width: 6),
                                   Expanded(
                                     child: Text(
-                                      '随机模式下由系统随机选歌，队列不可排序',
+                                      '接下来的歌已打乱，队列不可排序',
                                       style: TextStyle(
                                         fontSize: 12,
                                         color: secondaryTextColor.withValues(

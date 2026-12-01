@@ -162,6 +162,37 @@ class FeiniuSource implements MusicSource {
   Future<List<SourcePlaylist>> toplistsByPlatform(String name) =>
       _charts(chartPlatforms[name]);
 
+  /// 歌单广场：洛雪各平台的热门歌单（需 NAS 装「音源增强」扩展）。
+  Future<List<SourcePlaylist>> onlinePlaylists() => _onlinePlaylists(null);
+
+  /// 歌单的平台筛选，和排行榜同一组平台。
+  Future<Map<String, List<String>>> playlistCategories() async => {
+    '平台': chartPlatforms.keys.toList(),
+  };
+
+  /// 某个平台的热门歌单。
+  Future<List<SourcePlaylist>> onlinePlaylistsByPlatform(String name) =>
+      _onlinePlaylists(chartPlatforms[name]);
+
+  Future<List<SourcePlaylist>> _onlinePlaylists(String? source) async {
+    try {
+      final list = await _api.getExtPlaylists(source: source);
+      return [
+        for (final item in list)
+          if ((item['guid'] ?? '').toString().isNotEmpty)
+            SourcePlaylist(
+              id: item['guid'].toString(),
+              name: (item['name'] ?? '').toString(),
+              coverId: item['coverId']?.toString(),
+              trackCount: (item['trackCount'] as num?)?.toInt() ?? 0,
+            ),
+      ];
+    } catch (e) {
+      debugPrint('[FeiniuSource] playlists square error: $e');
+      return const [];
+    }
+  }
+
   Future<List<SourcePlaylist>> _charts(String? source) async {
     try {
       final list = await _api.getExtCharts(source: source);

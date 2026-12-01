@@ -229,9 +229,12 @@ class PlayerService with WidgetsBindingObserver {
   /// 越过队尾被 LoopMode.all 回卷到队首）。
   Future<void>? _roamAppendInFlight;
 
+  /// 切到随机之前的队列顺序。退出随机时按它把「当前这首后面」的歌排回去。
+  List<String>? _orderBeforeShuffle;
+
   /// 切换到随机模式但当前队列还不是漫游队列（roamId 为空）时置 true，
   /// 表示当前歌曲播完/切到队尾后应启动漫游（roam-start 拉新链），
-  /// 而不是继续顺序播放原列表。
+  /// 而不是继续顺序播放原列表。播放页的随机按钮不再走这条路，只打乱当前队列。
   bool _roamStartPending = false;
 
   /// 当前音乐源有没有「漫游链」这套东西。
@@ -1264,6 +1267,7 @@ class PlayerService with WidgetsBindingObserver {
     _clearRestoreSession();
     queueExtender = null;
     _isExtendingQueue = false;
+    _orderBeforeShuffle = null;
     // 注意：显式用 this.roamId 强调这是成员字段赋值。历史上参数 roamId 曾
     // 遮蔽成员字段，导致 this.roamId 无法被正确恢复（roamId 永远清空），
     // 漫游续链时用错 roamId。参数现在命名 roamChainId 以彻底避免遮蔽，
@@ -2841,23 +2845,129 @@ class PlayerService with WidgetsBindingObserver {
     await _initFuture;
     // 先写状态再同步播放器：playbackMode 是唯一真源，
     // 播放器异步调用即使挂起/失败也不影响 UI 状态与漫游逻辑。
+    final previous = playbackMode.value;
     playbackMode.value = mode;
     _debugLog('setPlaybackMode -> ${mode.name}');
     _schedulePersistPlaybackState();
     try {
-      if (mode == PlaybackMode.shuffle) {
-        // 进入随机模式：run 不自动回卷，播完由逻辑层 roam 补链。
-        // 若当前队列不是漫游队列（roamId 为空），标记「当前曲播完后启动漫游」，
-        // 让播完/切到队尾时走 roam-start 而非继续顺序播原列表。
-        _roamStartPending =
-            roamChainSupported && (roamId == null || roamId!.isEmpty);
-        await _applyPlaybackMode(mode);
-      } else {
-        _roamStartPending = false;
-        await _applyPlaybackMode(mode);
+      _roamStartPending = false;
+      if (mode == PlaybackMode.shuffle && previous != PlaybackMode.shuffle) {
+        await _shuffleQueueAfterCurrent();
+      } else if (mode != PlaybackMode.shuffle &&
+          previous == PlaybackMode.shuffle) {
+        await _restoreQueueOrder();
       }
+      await _applyPlaybackMode(mode);
     } catch (e) {
       if (kDebugMode) debugPrint('setPlaybackMode(${mode.name}) error: $e');
+    }
+  }
+
+  /// 随机：当前这首不动，把它后面的歌打乱。引擎按这个新顺序往下播，
+  /// 所以下一首不再是列表里原来的下一首。
+  Future<void> _shuffleQueueAfterCurrent() async {
+    final songs = List<SongEntity>.from(queue.value);
+    final cur = currentIndex.value;
+    if (songs.length < 2 || cur < 0 || cur >= songs.length - 1) return;
+    _orderBeforeShuffle ??= [for (final song in songs) song.id];
+    final tail = songs.sublist(cur + 1);
+    final perm = List<int>.generate(tail.length, (i) => i)..shuffle(Random());
+    _applyQueuePerm(songs, cur + 1, perm);
+    queue.value = songs;
+    await _reloadCurrentAfterReorder();
+  }
+
+  /// 退出随机：按进入随机前的顺序把队列排回去，当前这首继续播。
+  Future<void> _restoreQueueOrder() async {
+    final saved = _orderBeforeShuffle;
+    _orderBeforeShuffle = null;
+    if (saved == null) return;
+    final songs = List<SongEntity>.from(queue.value);
+    final byId = {for (final song in songs) song.id: song};
+    final restored = <SongEntity>[];
+    for (final id in saved) {
+      final song = byId.remove(id);
+      if (song != null) restored.add(song);
+    }
+    restored.addAll(byId.values);
+    if (restored.length < 2) return;
+    final currentId = currentSong.value?.id;
+    final oldSongs = songs;
+    queue.value = restored;
+    _reorderKindsTo(oldSongs, restored);
+    final found = currentId == null
+        ? -1
+        : restored.indexWhere((song) => song.id == currentId);
+    final nextIndex = found >= 0
+        ? found
+        : currentIndex.value.clamp(0, restored.length - 1).toInt();
+    if (nextIndex >= 0 && nextIndex != currentIndex.value) {
+      currentIndex.value = nextIndex;
+    }
+    await _reloadCurrentAfterReorder();
+  }
+
+  void _applyQueuePerm(List<SongEntity> songs, int start, List<int> perm) {
+    final slice = [for (final i in perm) songs[start + i]];
+    final kinds = List<EngineKind>.from(_engineKinds);
+    final flags = List<bool>.from(_engineTranscodeFlags);
+    final kindSlice = <EngineKind>[];
+    final flagSlice = <bool>[];
+    for (final i in perm) {
+      final at = start + i;
+      if (at < kinds.length) kindSlice.add(kinds[at]);
+      if (at < flags.length) flagSlice.add(flags[at]);
+    }
+    for (var i = 0; i < slice.length; i++) {
+      songs[start + i] = slice[i];
+      if (start + i < kinds.length && i < kindSlice.length) {
+        kinds[start + i] = kindSlice[i];
+      }
+      if (start + i < flags.length && i < flagSlice.length) {
+        flags[start + i] = flagSlice[i];
+      }
+    }
+    _engineKinds = kinds;
+    _engineTranscodeFlags = flags;
+  }
+
+  void _reorderKindsTo(List<SongEntity> oldSongs, List<SongEntity> songs) {
+    if (_engineKinds.length != oldSongs.length) return;
+    final kindById = <String, EngineKind>{};
+    final flagById = <String, bool>{};
+    for (var i = 0; i < oldSongs.length; i++) {
+      kindById[oldSongs[i].id] = _engineKinds[i];
+      if (i < _engineTranscodeFlags.length) {
+        flagById[oldSongs[i].id] = _engineTranscodeFlags[i];
+      }
+    }
+    _engineKinds = [
+      for (final song in songs)
+        kindById[song.id] ?? EngineKind.justAudio,
+    ];
+    _engineTranscodeFlags = [
+      for (final song in songs) flagById[song.id] ?? false,
+    ];
+  }
+
+  Future<void> _reloadCurrentAfterReorder() async {
+    if (isCasting.value) return;
+    final cur = currentIndex.value;
+    final list = queue.value;
+    if (cur < 0 || cur >= list.length) return;
+    if (_engineKinds.length != list.length) {
+      _applyEngineKinds(await _computeEngineKinds(list));
+    }
+    final pos = position.value;
+    final playing = isPlaying.value;
+    await _activateLogicalIndex(
+      cur,
+      initialPosition: pos > Duration.zero ? pos : null,
+    );
+    if (playing) {
+      try {
+        await _activeEngine.play();
+      } catch (_) {}
     }
   }
 

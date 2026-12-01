@@ -819,6 +819,20 @@ class FeiNiuApiClient {
         : const [];
   }
 
+  /// 洛雪各平台的热门歌单。由「音源增强」扩展提供（`/_ext/playlists`），
+  /// [source] 为 kg/kw/tx/wy/mg 时只取该平台。条目和榜单一样，点进去走歌单曲目接口。
+  Future<List<Map<String, dynamic>>> getExtPlaylists({String? source}) async {
+    final data = await _get(
+      '/_ext/playlists',
+      queryParameters: {'source': ?source},
+    );
+    final body = data['data'];
+    final list = body is Map<String, dynamic> ? body['list'] : null;
+    return list is List
+        ? list.whereType<Map<String, dynamic>>().toList()
+        : const [];
+  }
+
   // endregion
 
   // region 9. 歌手对应歌曲

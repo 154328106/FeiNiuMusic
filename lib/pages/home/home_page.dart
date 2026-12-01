@@ -1045,11 +1045,9 @@ class _HomePageState extends State<HomePage>
       ];
     }
     if (_source.id != 'netease') {
-      // 飞牛：排行榜 / 歌单 / 歌手 / 本地（2026-10-30 按用户要求）。
-      // 排行榜和在线歌手来自 NAS 上的「音源增强」扩展（洛雪各平台）；
-      // 歌手页改用和酷狗源一样的网格排版。原来的飞牛歌手 / 专辑 / 风格页
-      // 还在路由里（AppRoutes.artists / albums / genres），侧栏资源库照常可进，
-      // 首页要加回来补一个 pushNamed 的 HomeShortcutItem 即可。
+      // 飞牛：排行榜 / 歌单 / 歌手 / 本地。
+      // 排行榜、歌单、在线歌手来自 NAS 上的「音源增强」扩展（洛雪各平台）。
+      // 自己建的歌单在资源库「歌单」里，不和在线歌单混在一页。
       final source = FeiniuSource.instance;
       return [
         HomeShortcutItem(
@@ -1068,7 +1066,14 @@ class _HomePageState extends State<HomePage>
           icon: Icons.queue_music_rounded,
           label: '歌单',
           accent: const Color(0xFF3B82F6),
-          onTap: _openPlaylistsPage,
+          onTap: () => _openSourcePlaylists(
+            '歌单',
+            source.onlinePlaylists,
+            emptyHint: '歌单来自 NAS 上的「音源增强」扩展，装好并启用后这里按平台列出热门歌单。'
+                '自己的歌单在资源库「歌单」里。',
+            categoriesLoader: source.playlistCategories,
+            categoryLoader: source.onlinePlaylistsByPlatform,
+          ),
         ),
         HomeShortcutItem(
           icon: Icons.people_rounded,
