@@ -40,6 +40,34 @@ class QQSource implements MusicSource {
   /// 必须一致，否则「屏幕上点的那首」和「队列里那个下标」对不上。
   List<SongEntity>? _songCache;
 
+  /// 热门歌手名单。QQ 没有免登录的歌手分类目录接口（只有搜索歌手），
+  /// 所以和咪咕一样用固定名单 + 逐个搜歌手补 mid / 头像。
+  static const List<String> _hotArtists = [
+    '周杰伦',
+    '林俊杰',
+    '邓紫棋',
+    '薛之谦',
+    '陈奕迅',
+    '毛不易',
+    '李荣浩',
+    '张学友',
+    '王菲',
+    '李健',
+    '赵雷',
+    '陈粒',
+    '周深',
+    '张杰',
+    '汪苏泷',
+    '许嵩',
+    '李宇春',
+    '华晨宇',
+    '邓丽君',
+    '刘德华',
+  ];
+
+  /// 歌手名 → (mid, 头像)。搜到就缓存，换源重置时清空。
+  final Map<String, ({String mid, String? avatar})> _artistInfo = {};
+
   @override
   String get id => 'qq';
 
@@ -69,6 +97,7 @@ class QQSource implements MusicSource {
     _songCache = null;
     _cloudCache = null;
     _favoriteCache = null;
+    _artistInfo.clear();
   }
 
   Future<List<QQPlaylist>> _ensurePlaylists() async {
@@ -144,35 +173,58 @@ class QQSource implements MusicSource {
     }
   }
 
-  /// QQ 各大排行榜（固定 topid；点进去看该榜的歌）。封面取各榜第一首歌的封面。
+  /// QQ 各大排行榜。全量目录（30 个榜、4 组）走 `Toplist/GetAll`，匿名可用，
+  /// 之前只写死 5 个固定榜。点进去仍走 [topListSongs]。
   Future<List<SourcePlaylist>> toplists() async {
-    const charts = [
-      (62, '飙升榜'),
-      (26, '热歌榜'),
-      (27, '新歌榜'),
-      (4, '流行指数榜'),
-      (52, '腾讯音乐人原创榜'),
-    ];
-    Future<String?> firstCover(int topid) async {
-      try {
-        final s = await _api.topListSongs(topid, limit: 1);
-        return s.isNotEmpty ? s.first.coverUrl : null;
-      } catch (_) {
-        return null;
-      }
+    try {
+      final all = await _api.toplistAll();
+      return [
+        for (final t in all)
+          SourcePlaylist(id: 'top:${t.id}', name: t.name, coverId: t.cover),
+      ];
+    } on QQApiException catch (e) {
+      lastError = '排行榜读取失败：${e.message}';
+      debugPrint('[QQSource] toplists error: ${e.message}');
+      return const [];
     }
+  }
 
-    final covers = await Future.wait([
-      for (final (topid, _) in charts) firstCover(topid),
-    ]);
+  /// 热门歌手（首页「歌手」入口）。逐个搜歌手补 mid / 头像，缓存复用。
+  Future<List<SourcePlaylist>> artists({int limit = 30}) async {
+    await _ensureArtistInfo();
     return [
-      for (var i = 0; i < charts.length; i++)
+      for (final name in _hotArtists.take(limit))
         SourcePlaylist(
-          id: 'top:${charts[i].$1}',
-          name: charts[i].$2,
-          coverId: covers[i],
+          id: _artistInfo[name] != null
+              ? 'mga:${_artistInfo[name]!.mid}'
+              : 'mga:$name',
+          name: name,
+          coverId: _artistInfo[name]?.avatar,
         ),
     ];
+  }
+
+  /// 补全热门歌手的 mid / 头像，4 路并发。
+  Future<void> _ensureArtistInfo() async {
+    final missing = [
+      for (final name in _hotArtists)
+        if (!_artistInfo.containsKey(name)) name,
+    ];
+    for (var i = 0; i < missing.length; i += 4) {
+      final batch = missing.skip(i).take(4);
+      await Future.wait([
+        for (final name in batch)
+          () async {
+            final hits = await _api.searchArtists(name, limit: 1);
+            if (hits.isNotEmpty) {
+              _artistInfo[name] = (
+                mid: hits.first.mid,
+                avatar: hits.first.avatar,
+              );
+            }
+          }(),
+      ]);
+    }
   }
 
   @override
@@ -286,6 +338,12 @@ class QQSource implements MusicSource {
         final topid = int.tryParse(playlistId.substring(4));
         if (topid == null) return const [];
         final songs = await _api.topListSongs(topid, limit: 50);
+        return [for (final s in songs) QQPlaybackService.toSongEntity(s)];
+      }
+      // 歌手条目：id 形如 mga:<singerMid>，走 singerSongs。
+      if (playlistId.startsWith('mga:')) {
+        final mid = playlistId.substring(4);
+        final songs = await _api.singerSongs(mid, limit: 100);
         return [for (final s in songs) QQPlaybackService.toSongEntity(s)];
       }
       final raw = playlistId.startsWith('$id:')

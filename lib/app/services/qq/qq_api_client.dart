@@ -204,6 +204,117 @@ class QQApiClient {
   }
 
   // ---------------------------------------------------------------------
+  // 歌手
+  // ---------------------------------------------------------------------
+
+  /// 搜索歌手（search_type:1）。返回歌手 mid / 名字 / 头像直链。
+  Future<List<({String mid, String name, String? avatar})>> searchArtists(
+    String keyword, {
+    int limit = 10,
+  }) async {
+    final query = keyword.trim();
+    if (query.isEmpty) return const [];
+    try {
+      final json = await _musicuCall({
+        'comm': {'ct': 19, 'cv': 1859, 'uin': '0', 'format': 'json'},
+        'req_1': {
+          'module': 'music.search.SearchCgiService',
+          'method': 'DoSearchForQQMusicDesktop',
+          'param': {
+            'query': query,
+            'num_per_page': limit,
+            'page_num': 1,
+            'search_type': 1,
+            'grp': 1,
+          },
+        },
+      });
+      final list =
+          _at(json, ['req_1', 'data', 'body', 'singer', 'list']) as List?;
+      final out = <({String mid, String name, String? avatar})>[];
+      for (final raw in list?.whereType<Map>() ?? const <Map>[]) {
+        final mid = (raw['singerMID'] ?? raw['mid'])?.toString() ?? '';
+        final name = (raw['singerName'] ?? raw['name'])?.toString() ?? '';
+        if (mid.isEmpty || name.isEmpty) continue;
+        out.add((
+          mid: mid,
+          name: name,
+          avatar: _normalizeImage(raw['singerPic'] ?? raw['pic']),
+        ));
+      }
+      return out;
+    } on QQApiException catch (e) {
+      debugPrint('[QQ] 搜索歌手失败：${e.message}');
+      return const [];
+    }
+  }
+
+  /// 歌手详情 + 热门歌曲。
+  ///
+  /// param 是 `singermid`（全小写）——实测 `singerMid` 会回 code=400 空数据。
+  /// 返回的 `data.songlist` 是扁平结构，直接走 [_toSongs]。
+  Future<({String name, List<QQSong> songs})> singerDetail(
+    String singermid, {
+    int limit = 30,
+  }) async {
+    try {
+      final json = await _musicuCall({
+        'comm': {
+          'ct': 24,
+          'cv': 4747474,
+          'platform': 'yqq.json',
+          'uin': '0',
+          'format': 'json',
+        },
+        'req_0': {
+          'module': 'music.web_singer_info_svr',
+          'method': 'get_singer_detail_info',
+          'param': {'singermid': singermid, 'num': limit, 'order': 'listen'},
+        },
+      });
+      final data = json['req_0'];
+      if (data is! Map) return (name: '', songs: const <QQSong>[]);
+      final info = data['data'] as Map?;
+      final name = (info?['singer_info'] as Map?)?['name']?.toString() ?? '';
+      return (name: name, songs: _toSongs(info?['songlist'] as List?));
+    } on QQApiException catch (e) {
+      debugPrint('[QQ] 歌手详情失败：${e.message}');
+      return (name: '', songs: const <QQSong>[]);
+    }
+  }
+
+  /// 歌手的歌（分页）。返回的 `songList` 每项包一层 `songInfo`，[_toSongs] 会剥。
+  Future<List<QQSong>> singerSongs(
+    String singermid, {
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    try {
+      final json = await _musicuCall({
+        'comm': {
+          'ct': 24,
+          'cv': 4747474,
+          'platform': 'yqq.json',
+          'uin': '0',
+          'format': 'json',
+        },
+        'req_0': {
+          'module': 'musichall.song_list_server',
+          'method': 'GetSingerSongList',
+          'param': {'singermid': singermid, 'begin': offset, 'num': limit},
+        },
+      });
+      final data = json['req_0'];
+      if (data is! Map) return const [];
+      final list = (data['data'] as Map?)?['songList'] as List?;
+      return _toSongs(list);
+    } on QQApiException catch (e) {
+      debugPrint('[QQ] 歌手歌曲失败：${e.message}');
+      return const [];
+    }
+  }
+
+  // ---------------------------------------------------------------------
   // 歌单
   // ---------------------------------------------------------------------
 
@@ -442,6 +553,54 @@ class QQApiClient {
       for (final item in list.whereType<Map<String, dynamic>>())
         (item['data'] as Map<String, dynamic>?) ?? item,
     ]);
+  }
+
+  /// 全量排行榜目录（4 组 30 个榜），匿名可用。
+  ///
+  /// `music.musicToplist.Toplist/GetAll` 一次返回巅峰榜 / 地区榜 / 特色榜 /
+  /// 全球榜四组，每组若干 `topId` + 标题 + 封面。之前只写死 5 个榜，这里拍平
+  /// 全量返回；group 留给页面分组展示用。
+  Future<List<({int id, String name, String? cover, String group})>>
+  toplistAll() async {
+    final json = await _musicuCall({
+      'comm': {
+        'ct': 24,
+        'cv': 4747474,
+        'platform': 'yqq.json',
+        'uin': '0',
+        'format': 'json',
+      },
+      'req_0': {
+        'module': 'music.musicToplist.Toplist',
+        'method': 'GetAll',
+        'param': {},
+      },
+    });
+    final data = json['req_0'];
+    if (data is! Map) return const [];
+    final groupList = (data['data'] as Map?)?['group'];
+    if (groupList is! List) return const [];
+    final out = <({int id, String name, String? cover, String group})>[];
+    for (final g in groupList.whereType<Map>()) {
+      final groupName = (g['groupName'] ?? '').toString();
+      final toplist = g['toplist'];
+      if (toplist is! List) continue;
+      for (final t in toplist.whereType<Map>()) {
+        final topId = _asInt(t['topId']);
+        final title = (t['title'] ?? '').toString();
+        if (topId == null || title.isEmpty) continue;
+        out.add((
+          id: topId,
+          name: title,
+          cover: _normalizeImage(
+            t['frontPicUrl'] ?? t['headPicUrl'] ?? t['musichallPicUrl'],
+          ),
+          group: groupName,
+        ));
+      }
+    }
+    debugPrint('[QQ] 排行榜目录 ${out.length} 个');
+    return out;
   }
 
   /// 首页推荐：热歌 / 新歌 / 飙升三榜混合去重。

@@ -961,6 +961,12 @@ class _HomePageState extends State<HomePage>
             () => source.playlists(limit: 30),
           ),
         ),
+        HomeShortcutItem(
+          icon: Icons.people_rounded,
+          label: '歌手',
+          accent: const Color(0xFF14B8A6),
+          onTap: () => _openSourcePlaylists('歌手', source.artists),
+        ),
         _localShortcut(),
       ];
     }
@@ -1075,7 +1081,8 @@ class _HomePageState extends State<HomePage>
           onTap: () => _openSourcePlaylists(
             '歌单',
             source.onlinePlaylists,
-            emptyHint: '歌单来自 NAS 上的「音源增强」扩展，装好并启用后这里按平台列出热门歌单。'
+            emptyHint:
+                '歌单来自 NAS 上的「音源增强」扩展，装好并启用后这里按平台列出热门歌单。'
                 '自己的歌单在资源库「歌单」里。',
             categoriesLoader: source.playlistCategories,
             categoryLoader: source.onlinePlaylistsByPlatform,

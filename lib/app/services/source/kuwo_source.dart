@@ -246,11 +246,9 @@ class KuwoSource implements MusicSource {
 
   /// 歌手分类。地区是官方 category，字母是 prefix。
   Future<Map<String, List<String>>> artistCategoryGroups() async => {
-        '地区': [for (final c in _artistRegions) c.name],
-        '字母': [
-          for (final c in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')) c,
-        ],
-      };
+    '地区': [for (final c in _artistRegions) c.name],
+    '字母': [for (final c in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')) c],
+  };
 
   Future<List<SourcePlaylist>> artists({int limit = 60}) =>
       _artists(category: '0', limit: limit);
@@ -289,10 +287,27 @@ class KuwoSource implements MusicSource {
 
   Future<List<SourcePlaylist>> _minePlaylists() async {
     final lists = await _api.userPlaylists();
-    return [
-      for (final p in lists)
-        SourcePlaylist(id: 'kwu:${p.id}', name: p.name, coverId: p.pic),
-    ];
+    final out = <SourcePlaylist>[];
+    for (final p in lists) {
+      var cover = p.pic;
+      // 「我喜欢听」这张官方歌单不带封面（pl3_getuserlists 不给 pic），
+      // 登录后歌单列表里它一直是白板。用第一首歌的封面兜底。
+      if ((cover == null || cover.isEmpty) && p.favorite) {
+        cover = await _firstSongCover(p.id);
+      }
+      out.add(SourcePlaylist(id: 'kwu:${p.id}', name: p.name, coverId: cover));
+    }
+    return out;
+  }
+
+  /// 歌单第一首歌的封面。失败或空歌单返回 null，保持白板不报错。
+  Future<String?> _firstSongCover(String pid) async {
+    try {
+      final songs = await _api.userPlaylistSongs(pid, limit: 1);
+      return songs.isNotEmpty ? songs.first.coverUrl : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   @override
@@ -330,8 +345,9 @@ class KuwoSource implements MusicSource {
     String playlistId,
     void Function(List<SongEntity> songs) onUpdate,
   ) async {
-    List<SongEntity> map(List<KuwoSong> songs) =>
-        [for (final s in songs) KuwoPlaybackService.toSongEntity(s)];
+    List<SongEntity> map(List<KuwoSong> songs) => [
+      for (final s in songs) KuwoPlaybackService.toSongEntity(s),
+    ];
 
     // 歌手：kwa:<歌手 id>。旧入口曾用歌手名，不是纯数字就按名字搜。
     if (playlistId.startsWith('kwa:')) {
