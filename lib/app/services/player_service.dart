@@ -2861,10 +2861,13 @@ class PlayerService with WidgetsBindingObserver {
 
   Future<void> cyclePlaybackMode() async {
     final current = playbackMode.value;
+    // 循环顺序：列表循环 → 随机 → 单曲循环。默认是 loop，点一下就该到随机；
+    // 之前顺序是 loop→single→shuffle，从默认状态点一次到的是单曲循环
+    // （repeat_one），用户以为点了随机结果还在顺序/重复播，报「随机没作用」。
     final next = switch (current) {
-      PlaybackMode.shuffle => PlaybackMode.loop,
-      PlaybackMode.loop => PlaybackMode.single,
-      PlaybackMode.single => PlaybackMode.shuffle,
+      PlaybackMode.shuffle => PlaybackMode.single,
+      PlaybackMode.single => PlaybackMode.loop,
+      PlaybackMode.loop => PlaybackMode.shuffle,
     };
 
     await setPlaybackMode(next);
@@ -2898,7 +2901,10 @@ class PlayerService with WidgetsBindingObserver {
   Future<void> _shuffleQueueAfterCurrent() async {
     final songs = List<SongEntity>.from(queue.value);
     final cur = currentIndex.value;
-    if (songs.length < 2 || cur < 0 || cur >= songs.length - 1) return;
+    if (songs.length < 2 || cur < 0 || cur >= songs.length - 1) {
+      _debugLog('shuffleAfterCurrent SKIP len=${songs.length} cur=$cur');
+      return;
+    }
     final before = [for (final song in songs) song.id];
     final tail = songs.sublist(cur + 1);
     final perm = List<int>.generate(tail.length, (i) => i)..shuffle(Random());
@@ -2907,11 +2913,18 @@ class PlayerService with WidgetsBindingObserver {
       perm[0] = perm[1];
       perm[1] = first;
     }
-    if (_isIdentityPerm(perm)) return;
+    if (_isIdentityPerm(perm)) {
+      _debugLog('shuffleAfterCurrent SKIP: 尾部仅 1 首或恰巧同序');
+      return;
+    }
     _orderBeforeShuffle ??= before;
     _applyQueuePerm(songs, cur + 1, perm);
     queue.value = songs;
     _engineOrderMatchesQueue = false;
+    _debugLog(
+      'shuffleAfterCurrent 打乱 cur=$cur 后前3首: '
+      '${[for (final i in perm.take(3)) songs[cur + 1 + i].title].join(' | ')}',
+    );
     await _dropEngineItemsAfterCurrent();
   }
 
@@ -2988,8 +3001,7 @@ class PlayerService with WidgetsBindingObserver {
       }
     }
     _engineKinds = [
-      for (final song in songs)
-        kindById[song.id] ?? EngineKind.justAudio,
+      for (final song in songs) kindById[song.id] ?? EngineKind.justAudio,
     ];
     _engineTranscodeFlags = [
       for (final song in songs) flagById[song.id] ?? false,

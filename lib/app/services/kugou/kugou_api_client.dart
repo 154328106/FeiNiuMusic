@@ -638,32 +638,63 @@ class KugouApiClient {
   Future<List<KugouPlaylist>> _plazaFromJson(int limit) async {
     final result = <KugouPlaylist>[];
     final seen = <int>{};
-    for (var page = 1; result.length < limit && page <= 20; page++) {
-      final json = await _getJson(
-        'https://m.kugou.com/plist/index?json=true&page=$page',
-      );
-      final info = _at(json, ['plist', 'list', 'info']) as List? ?? const [];
-      if (info.isEmpty) break;
-      var added = 0;
-      for (final item in info.whereType<Map<String, dynamic>>()) {
-        final id = item['specialid'] as num?;
-        final name = item['specialname']?.toString() ?? '';
-        if (id == null || name.isEmpty || !seen.add(id.toInt())) continue;
-        var cover = item['imgurl']?.toString();
-        if (cover != null) cover = cover.replaceAll('{size}', '400');
-        final tracks = item['songcount'];
-        result.add(
-          KugouPlaylist(
-            id: id.toInt(),
-            name: name,
-            coverUrl: (cover == null || cover.isEmpty) ? null : cover,
-            trackCount: tracks is num ? tracks.toInt() : 0,
-          ),
-        );
-        added++;
-        if (result.length >= limit) break;
+    // 首次进歌单页 limit=600 要串行翻 20 页（20 次 HTTP 往返），白屏转圈几秒。
+    // 分批并发：一批同时打几页，按页号顺序合并，热度排序不变，首屏快得多。
+    const pageSize = 30;
+    const batch = 5;
+    var page = 1;
+    var stop = false;
+    while (!stop && result.length < limit && page <= 20) {
+      final end = page + batch;
+      final futures = <Future<(int, List<dynamic>)>>[
+        for (var p = page; p < end && p <= 20; p++)
+          _getJson('https://m.kugou.com/plist/index?json=true&page=$p')
+              .then(
+                (json) => (
+                  p,
+                  (_at(json, ['plist', 'list', 'info']) as List?) ??
+                      const <dynamic>[],
+                ),
+              )
+              // 单页失败（限流/超时）别拖垮整批：返回空列表，循环里遇到空就 break，
+              // 已成功的页照样保留，避免并发翻页比串行更容易整批回落网页。
+              .catchError((_) => (p, const <dynamic>[])),
+      ];
+      final pages = await Future.wait(futures);
+      pages.sort((a, b) => a.$1.compareTo(b.$1));
+      for (final (_, info) in pages) {
+        if (info.isEmpty) {
+          stop = true;
+          break;
+        }
+        var added = 0;
+        for (final item in info.whereType<Map<String, dynamic>>()) {
+          final id = item['specialid'] as num?;
+          final name = item['specialname']?.toString() ?? '';
+          if (id == null || name.isEmpty || !seen.add(id.toInt())) continue;
+          var cover = item['imgurl']?.toString();
+          if (cover != null) cover = cover.replaceAll('{size}', '400');
+          final tracks = item['songcount'];
+          result.add(
+            KugouPlaylist(
+              id: id.toInt(),
+              name: name,
+              coverUrl: (cover == null || cover.isEmpty) ? null : cover,
+              trackCount: tracks is num ? tracks.toInt() : 0,
+            ),
+          );
+          added++;
+          if (result.length >= limit) {
+            stop = true;
+            break;
+          }
+        }
+        if (added == 0 || info.length < pageSize) {
+          stop = true;
+          break;
+        }
       }
-      if (added == 0 || info.length < 30) break;
+      page = end;
     }
     debugPrint('[Kugou] 歌单广场 ${result.length} 个（JSON）');
     return result;

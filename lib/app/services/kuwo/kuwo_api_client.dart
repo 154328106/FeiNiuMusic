@@ -223,7 +223,8 @@ class KuwoApiClient {
     return _rankCatalogLegacy();
   }
 
-  Future<List<({String id, String name, String? pic})>> _rankCatalogLegacy() async {
+  Future<List<({String id, String name, String? pic})>>
+  _rankCatalogLegacy() async {
     try {
       final res = await _dio.get<dynamic>(
         'http://qukudata.kuwo.cn/q.k',
@@ -384,10 +385,12 @@ class KuwoApiClient {
     int limit = 30,
   }) async {
     try {
-      final data = await _wapi(
-        '/api/www/classify/playlist/getTagPlayList',
-        {'id': tagId, 'pn': 1, 'rn': limit, 'order': 'hot'},
-      );
+      final data = await _wapi('/api/www/classify/playlist/getTagPlayList', {
+        'id': tagId,
+        'pn': 1,
+        'rn': limit,
+        'order': 'hot',
+      });
       final list = data is Map ? data['data'] : null;
       return _playlistCards(list);
     } catch (e) {
@@ -628,8 +631,7 @@ class KuwoApiClient {
       for (var i = 0; i < packed.length; i++) {
         packed[i] ^= key.codeUnitAt(i % key.length);
       }
-      final text = gbk.decode(packed);
-      final lrc = _lrcxToLrc(text);
+      final lrc = decodeLrcx(packed);
       if (lrc == null) {
         debugPrint('[Kuwo] lrcx 没有歌词 rid=$rid');
       }
@@ -666,6 +668,17 @@ class KuwoApiClient {
     }
     final lrc = buf.toString().trim();
     return lrc.isEmpty ? null : lrc;
+  }
+
+  /// lrcx 解密后的 GBK 字节 → 标准 LRC 文本。抽成纯函数便于单测（不碰网络）。
+  ///
+  /// 必须用 gbk_bytes.decode：它按「两字节一个汉字」拼 GBK；gbk.decode 是
+  /// 逐字节查表、查不到就 String.fromCharCode(byte)，把 GBK 字节当 Latin-1 念，
+  /// 整屏歌词变成 ÄêÂÖ 这类乱码（见 gbk_codec 0.4.0 的 gbkDecode/gbk_bytesDecode）。
+  @visibleForTesting
+  static String? decodeLrcx(List<int> packed) {
+    final text = gbk_bytes.decode(packed);
+    return _lrcxToLrc(text);
   }
 
   /// `[00:00.000]<651,-651>死<1302,0>结` → `[00:00.000]死结`
@@ -767,9 +780,15 @@ class KuwoApiClient {
       if (id.isEmpty || id == '0' || id == 'null') continue;
       final type = (j['type'] ?? '').toString().toUpperCase();
       if (type.contains('RADIO')) continue;
-      final name = (j['name'] ?? j['title'] ?? j['plname'] ?? j['dissname'] ?? '歌单')
-          .toString()
-          .trim();
+      final name =
+          (j['name'] ?? j['title'] ?? j['plname'] ?? j['dissname'] ?? '歌单')
+              .toString()
+              .trim();
+      final favorite = type == 'MYFAVORITE' || name.contains('我喜欢');
+      // 登录后酷我会多出几个官方建的空歌单（默认收藏/最近播放之类），点进去
+      // 是空的。明确拿到「歌曲数 0」且不是「我喜欢」的跳过；字段读不到就保留，
+      // 避免误删真歌单。
+      if (!favorite && _playlistCount(j) == 0) continue;
       final picRaw = (j['pic'] ?? j['img'] ?? j['cover'] ?? j['imgurl'] ?? '')
           .toString();
       final pic = picRaw.isEmpty ? '' : KuwoSong.upsize(picRaw);
@@ -777,12 +796,37 @@ class KuwoApiClient {
         KuwoUserPlaylist(
           id: id,
           name: name.isEmpty ? '歌单' : name,
-          favorite: type == 'MYFAVORITE' || name.contains('我喜欢'),
+          favorite: favorite,
           pic: pic.isEmpty ? null : pic,
         ),
       );
     }
     return out;
+  }
+
+  /// 读歌单里的歌曲数。pl3_getuserlists 各版本字段名不统一，挨个试。
+  /// 拿不到（null）不算 0，由调用方决定保不保留。
+  static int? _playlistCount(Map<String, dynamic> j) {
+    for (final k in const [
+      'total',
+      'songnum',
+      'musicnum',
+      'num',
+      'count',
+      'trackcount',
+      'songcount',
+      'musiccount',
+      'totalnum',
+      'song_num',
+      'music_num',
+    ]) {
+      final v = j[k];
+      if (v == null) continue;
+      if (v is num) return v.toInt();
+      final n = int.tryParse(v.toString());
+      if (n != null) return n;
+    }
+    return null;
   }
 
   /// 自己歌单里的歌。公开歌单仍走 [playlistSongs]，这里要带登录态。
@@ -821,7 +865,12 @@ class KuwoApiClient {
         if (added > 0) onPage?.call(List<KuwoSong>.of(out));
         if (added == 0 || batch.length < page) break;
       }
-      return out.length <= limit ? out : out.sublist(0, limit);
+      final clipped = out.length <= limit ? out : out.sublist(0, limit);
+      // pl3_getlist 的 musiclist 不带封面（和公开歌单 getlistinfo 一样），
+      // 之前直接 return，导致登录后的收藏/我的歌单全是没有封面的灰块。
+      final filled = await _fillCovers(clipped);
+      if (!identical(filled, clipped)) onPage?.call(filled);
+      return filled;
     } catch (e) {
       debugPrint('[Kuwo] 我的歌单曲目异常：$e');
       return const [];
@@ -829,16 +878,16 @@ class KuwoApiClient {
   }
 
   Map<String, dynamic> _plsAuth(KuwoAuth auth) => {
-        'encode': 'utf-8',
-        'plat': 'pc',
-        'corp': 'kuwo',
-        'uid': auth.loginUid,
-        'sid': auth.loginSid,
-        'devid': '0',
-        'prod': 'MUSIC_9.6.0.0_UG1',
-        'ttime': DateTime.now().millisecondsSinceEpoch,
-        'source': ' ',
-      };
+    'encode': 'utf-8',
+    'plat': 'pc',
+    'corp': 'kuwo',
+    'uid': auth.loginUid,
+    'sid': auth.loginSid,
+    'devid': '0',
+    'prod': 'MUSIC_9.6.0.0_UG1',
+    'ttime': DateTime.now().millisecondsSinceEpoch,
+    'source': ' ',
+  };
 
   Future<dynamic> _plsvc(Map<String, dynamic> query) async {
     final res = await _dio.get<dynamic>(

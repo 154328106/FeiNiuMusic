@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../../state/song_state.dart';
+import '../../state/song_source.dart';
 import '../feiniu/api_client.dart';
 import '../netease/netease_api_client.dart';
 import '../kugou/kugou_api_client.dart';
@@ -182,7 +183,13 @@ class LyricsRepository {
   }
 
   String _cacheKey(String songId) {
-    final bytes = utf8.encode(songId);
+    // 酷我歌词曾把 GBK 字节按单字节误解码成乱码并写进缓存（v1）。换正确编码后
+    // 旧缓存 key 不变的话会一直命中乱码文件，所以给酷我的 key 加版本前缀强制失效。
+    // 其余源不受影响，缓存照常复用。
+    final versioned = songId.startsWith(SongSource.kuwoPrefix)
+        ? 'v2:$songId'
+        : songId;
+    final bytes = utf8.encode(versioned);
     const int offsetBasis = 0xcbf29ce484222325;
     const int prime = 0x100000001b3;
     const int mask64 = 0xFFFFFFFFFFFFFFFF;
