@@ -1220,7 +1220,7 @@ class _HomePageState extends State<HomePage>
   void _openFavoritePage() {
     Navigator.of(context).push(
       buildAppPageRoute<void>(
-        (_) => const SourceFeedPage(kind: HomeFeed.favorites, title: '本地收藏'),
+        (_) => const SourceFeedPage(kind: HomeFeed.favorites, title: '我的收藏'),
       ),
     );
   }
@@ -1488,7 +1488,7 @@ class _HomePageState extends State<HomePage>
               onTapAlbum: _openAlbumDetail,
               recentTracks: _recentTracks.value,
               favoriteSongs: favShown,
-              favoriteTitle: favIsFallback ? '热门榜单' : '本地收藏',
+              favoriteTitle: favIsFallback ? '热门榜单' : '我的收藏',
               onOpenSongs: _openSongsPage,
               onOpenFavorite: _openFavoritePage,
               onTapTrack: (song) => _playHomeSong(
@@ -1567,14 +1567,12 @@ class _HomePageState extends State<HomePage>
                   HomeQuickAction(
                     icon: Icons.history_rounded,
                     title: '最近播放',
-                    subtitle: '播放数据',
                     accent: const Color(0xFF14B8A6),
                     onTap: _openRecentPage,
                   ),
                   HomeQuickAction(
                     icon: Icons.favorite_rounded,
-                    title: '本地收藏',
-                    subtitle: '不登录也能收',
+                    title: '我的收藏',
                     accent: const Color(0xFFEC4899),
                     onTap: _openFavoritePage,
                   ),

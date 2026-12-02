@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import '../../../app/services/feiniu/api_client.dart';
 import '../../../app/services/lyrics/lyrics_service.dart';
 import '../../../app/services/player_service.dart';
-import '../../../app/state/player_state.dart';
 import '../../../app/state/settings_layout_state.dart';
 import '../../../app/state/song_state.dart';
 import '../../../app/utils/cover_dominant_color.dart';
@@ -99,122 +98,122 @@ class HomeHeroBanner extends StatelessWidget {
     final bannerStack = Stack(
       fit: StackFit.expand,
       children: [
-          // 封面铺满
-          if (coverId != null && coverId.isNotEmpty)
-            CachedNetworkImage(
-              imageUrl: _heroCoverUrl(coverId, song),
-              httpHeaders: _heroCoverHeaders(coverId),
-              fit: BoxFit.cover,
-              placeholder: (_, _) => _HeroFallback(song: song),
-              errorWidget: (_, _, _) => _HeroFallback(song: song),
-            )
-          else
-            _HeroFallback(song: song),
+        // 封面铺满
+        if (coverId != null && coverId.isNotEmpty)
+          CachedNetworkImage(
+            imageUrl: _heroCoverUrl(coverId, song),
+            httpHeaders: _heroCoverHeaders(coverId),
+            fit: BoxFit.cover,
+            placeholder: (_, _) => _HeroFallback(song: song),
+            errorWidget: (_, _, _) => _HeroFallback(song: song),
+          )
+        else
+          _HeroFallback(song: song),
 
-          // 底部渐变遮罩
-          const DecoratedBox(
+        // 底部渐变遮罩
+        const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Colors.transparent, Colors.black54, Colors.black87],
+              stops: [0.45, 0.8, 1.0],
+            ),
+          ),
+        ),
+
+        // 左上角标签
+        Positioned(
+          left: 16,
+          top: 14,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Colors.transparent, Colors.black54, Colors.black87],
-                stops: [0.45, 0.8, 1.0],
+              color: Colors.black.withValues(alpha: 0.32),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.25),
+                width: 0.6,
               ),
             ),
-          ),
-
-          // 左上角标签
-          Positioned(
-            left: 16,
-            top: 14,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.32),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.25),
-                  width: 0.6,
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.auto_awesome_rounded,
-                    size: 13,
-                    color: Colors.white.withValues(alpha: 0.9),
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white.withValues(alpha: 0.92),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          // 右上角换一首按钮
-          if (onRefresh != null)
-            Positioned(
-              right: 12,
-              top: 12,
-              child: _TvRefreshButton(onRefresh: onRefresh!),
-            ),
-
-          // 左下角：歌名 + 歌手
-          Positioned(
-            left: 16,
-            right: 16,
-            bottom: 14,
             child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        song?.title ?? '随机播放',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                          letterSpacing: -0.2,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        song?.artistDisplayName ?? '今天想听点什么',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.white.withValues(alpha: 0.75),
-                        ),
-                      ),
-                    ],
-                  ),
+                Icon(
+                  Icons.auto_awesome_rounded,
+                  size: 13,
+                  color: Colors.white.withValues(alpha: 0.9),
                 ),
-                // 大播放按钮
-                _TvPlayButton(
-                  onPlay: onPlay,
-                  isPlaying: isPlaying,
-                  primary: theme.colorScheme.primary,
+                const SizedBox(width: 5),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white.withValues(alpha: 0.92),
+                  ),
                 ),
               ],
             ),
           ),
-        ],
-      );
+        ),
+
+        // 右上角换一首按钮
+        if (onRefresh != null)
+          Positioned(
+            right: 12,
+            top: 12,
+            child: _TvRefreshButton(onRefresh: onRefresh!),
+          ),
+
+        // 左下角：歌名 + 歌手
+        Positioned(
+          left: 16,
+          right: 16,
+          bottom: 14,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      song?.title ?? '随机播放',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                        letterSpacing: -0.2,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      song?.artistDisplayName ?? '今天想听点什么',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.white.withValues(alpha: 0.75),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              // 大播放按钮
+              _TvPlayButton(
+                onPlay: onPlay,
+                isPlaying: isPlaying,
+                primary: theme.colorScheme.primary,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
     final Widget banner = ClipRRect(
       borderRadius: BorderRadius.circular(isTv ? 28 : 24),
       child: height != null
@@ -253,6 +252,7 @@ class HomeHeroBanner extends StatelessWidget {
     );
     return centered;
   }
+
   /// 紧凑横向卡片（手机端默认）：左侧小封面 + 歌名/歌手 + 右侧雷达按钮。
   ///
   /// 取代原先 16:9 的全出血大图 —— 大图把首页第一屏占掉近一半，下面的
@@ -512,23 +512,10 @@ class _CompactHeroCardState extends State<_CompactHeroCard>
                   GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: widget.onArtworkTap,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(14),
-                      child: SizedBox(
-                        width: 68,
-                        height: 68,
-                        child: (coverId != null && coverId.isNotEmpty)
-                            ? CachedNetworkImage(
-                                imageUrl: _heroCoverUrl(coverId, song),
-                                httpHeaders: _heroCoverHeaders(coverId),
-                                fit: BoxFit.cover,
-                                placeholder: (_, _) =>
-                                    _HeroFallback(song: song),
-                                errorWidget: (_, _, _) =>
-                                    _HeroFallback(song: song),
-                              )
-                            : _HeroFallback(song: song),
-                      ),
+                    child: _HomeHeroDisc(
+                      song: song,
+                      coverId: coverId,
+                      size: 68,
                     ),
                   ),
                   const SizedBox(width: 14),
@@ -570,9 +557,7 @@ class _CompactHeroCardState extends State<_CompactHeroCard>
                     child: Stack(
                       alignment: Alignment.center,
                       children: [
-                        IgnorePointer(
-                          child: _buildProgressRing(scheme, 56),
-                        ),
+                        IgnorePointer(child: _buildProgressRing(scheme, 56)),
                         RadarPlayButton(
                           isPlaying: widget.isPlaying,
                           onPlay: widget.onPlay,
@@ -616,6 +601,111 @@ class _CompactHeroCardState extends State<_CompactHeroCard>
       },
     );
   }
+}
+
+/// 首页 hero 的小 CD 封面：正圆、中心镂空小孔、外缘一圈细透明、播放时转起来。
+///
+/// 跟播放页的黑胶同一个视觉语言，但克制很多——没有纹路和金环，就是
+/// 「圆形封面 + 中心孔 + 细透明边」。播放时 12 秒一圈，暂停停在当前角度。
+class _HomeHeroDisc extends StatefulWidget {
+  final SongEntity? song;
+  final double size;
+  final String? coverId;
+
+  const _HomeHeroDisc({required this.song, required this.size, this.coverId});
+
+  @override
+  State<_HomeHeroDisc> createState() => _HomeHeroDiscState();
+}
+
+class _HomeHeroDiscState extends State<_HomeHeroDisc>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _spin = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 12),
+  );
+  bool _reduceMotion = false;
+
+  @override
+  void initState() {
+    super.initState();
+    PlayerService.instance.isPlaying.addListener(_syncSpin);
+    _syncSpin();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    _syncSpin();
+  }
+
+  void _syncSpin() {
+    final playing = PlayerService.instance.isPlaying.value;
+    if (playing && !_reduceMotion) {
+      if (!_spin.isAnimating) _spin.repeat();
+    } else {
+      _spin.stop(); // 停在当前角度，不回弹。
+    }
+  }
+
+  @override
+  void dispose() {
+    PlayerService.instance.isPlaying.removeListener(_syncSpin);
+    _spin.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final coverId = widget.coverId;
+    final song = widget.song;
+    final art = (coverId != null && coverId.isNotEmpty)
+        ? CachedNetworkImage(
+            imageUrl: _heroCoverUrl(coverId, song),
+            httpHeaders: _heroCoverHeaders(coverId),
+            fit: BoxFit.cover,
+            placeholder: (_, _) => _HeroFallback(song: song),
+            errorWidget: (_, _, _) => _HeroFallback(song: song),
+          )
+        : _HeroFallback(song: song);
+    // 圆环裁切（外圆 + 中心孔镂空）+ 外缘一圈细透明（径向渐变 dstIn）。
+    return RotationTransition(
+      turns: _spin,
+      child: ClipPath(
+        clipper: const _HeroDiscClipper(holeRatio: 0.16),
+        child: ShaderMask(
+          shaderCallback: (bounds) => RadialGradient(
+            stops: const [0.80, 1.0],
+            colors: [Colors.white, Colors.white.withValues(alpha: 0.15)],
+          ).createShader(bounds),
+          blendMode: BlendMode.dstIn,
+          child: SizedBox(width: widget.size, height: widget.size, child: art),
+        ),
+      ),
+    );
+  }
+}
+
+/// 外圆减中心孔的圆环裁切，中心孔真镂空（能透出卡片底色）。
+class _HeroDiscClipper extends CustomClipper<Path> {
+  final double holeRatio;
+
+  const _HeroDiscClipper({required this.holeRatio});
+
+  @override
+  Path getClip(Size size) {
+    final r = size.shortestSide / 2;
+    final c = Offset(size.width / 2, size.height / 2);
+    return Path()
+      ..fillType = PathFillType.evenOdd
+      ..addOval(Rect.fromCircle(center: c, radius: r))
+      ..addOval(Rect.fromCircle(center: c, radius: r * holeRatio));
+  }
+
+  @override
+  bool shouldReclip(covariant _HeroDiscClipper oldClipper) =>
+      oldClipper.holeRatio != holeRatio;
 }
 
 class _TvPlayButton extends StatelessWidget {

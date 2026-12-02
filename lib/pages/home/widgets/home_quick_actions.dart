@@ -24,7 +24,7 @@ class HomeQuickAction {
   const HomeQuickAction({
     required this.icon,
     required this.title,
-    required this.subtitle,
+    this.subtitle = '',
     this.onTap,
     this.onPlay,
     this.isPlaying = false,
@@ -39,10 +39,7 @@ class HomeQuickAction {
 class HomeQuickActions extends StatelessWidget {
   final List<HomeQuickAction> actions;
 
-  const HomeQuickActions({
-    super.key,
-    required this.actions,
-  });
+  const HomeQuickActions({super.key, required this.actions});
 
   @override
   Widget build(BuildContext context) {
@@ -139,15 +136,16 @@ class _QuickActionCard extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 2),
-                      Text(
-                        action.subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: scheme.onSurfaceVariant,
+                      if (action.subtitle.isNotEmpty)
+                        Text(
+                          action.subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: scheme.onSurfaceVariant,
+                          ),
                         ),
-                      ),
                     ],
                   ),
                 ),
