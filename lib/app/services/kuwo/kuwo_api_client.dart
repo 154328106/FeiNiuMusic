@@ -853,6 +853,17 @@ class KuwoApiClient {
         });
         final info = json is Map ? json['info'] : null;
         final list = info is Map ? info['musiclist'] : null;
+        if (pn == 0 && list is List && list.isNotEmpty) {
+          final first = list.first;
+          if (first is Map) {
+            final j = first.cast<String, dynamic>();
+            debugPrint(
+              '[Kuwo] pl3_getlist 首曲字段: pic=${j['pic']} '
+              'albumpic=${j['albumpic']} web_albumpic_short=${j['web_albumpic_short']} '
+              'hts_MVPIC=${j['hts_MVPIC']} pic120=${j['pic120']} keys=${j.keys.join(',')}',
+            );
+          }
+        }
         final batch = _parseList(list);
         if (batch.isEmpty) break;
         var added = 0;
@@ -870,6 +881,10 @@ class KuwoApiClient {
       // 之前直接 return，导致登录后的收藏/我的歌单全是没有封面的灰块。
       final filled = await _fillCovers(clipped);
       if (!identical(filled, clipped)) onPage?.call(filled);
+      debugPrint(
+        '[Kuwo] 我的歌单 ${filled.length} 首，前3首 coverUrl='
+        '${[for (final s in filled.take(3)) '${s.name}:${s.coverUrl ?? '(null)'}'].join(' | ')}',
+      );
       return filled;
     } catch (e) {
       debugPrint('[Kuwo] 我的歌单曲目异常：$e');
