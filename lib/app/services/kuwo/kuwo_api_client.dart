@@ -1,8 +1,10 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:gbk_codec/gbk_codec.dart';
 
 import 'kuwo_auth.dart';
 import 'kuwo_models.dart';
@@ -559,31 +561,27 @@ class KuwoApiClient {
     ];
   }
 
-  /// 歌词（LRC）。m.kuwo.cn 的 songinfoandlrc 偶发返回 data:null / status 301
-  /// （限流，连大热歌都会）。同一首同时只会打一发，失败再隔一会试，
-  /// 避免播放刚开始那一下和歌词抢请求、先失败的那次把界面写成「暂无歌词」。
+  /// 歌词。网页接口对一部分歌固定回 `status=301 音乐查询失败`
+  /// （设备日志里善后、死结、直行不转弯都是这样，重试三次也一样）。
+  /// 那种情况改走 mobi 的 lrcx：解压、异或、转成普通 LRC。
   final Map<String, Future<String?>> _lyricInflight = {};
 
   Future<String?> lyric(String rid) {
     final existing = _lyricInflight[rid];
     if (existing != null) return existing;
-    final future = _lyricWithRetry(rid);
+    final future = _lyric(rid);
     _lyricInflight[rid] = future;
     future.whenComplete(() => _lyricInflight.remove(rid));
     return future;
   }
 
-  Future<String?> _lyricWithRetry(String rid) async {
-    const waits = [Duration.zero, Duration(milliseconds: 700), Duration(milliseconds: 1400)];
-    for (final wait in waits) {
-      if (wait > Duration.zero) await Future<void>.delayed(wait);
-      final lrc = await _lyricOnce(rid);
-      if (lrc != null) return lrc;
-    }
-    return null;
+  Future<String?> _lyric(String rid) async {
+    final plain = await _lyricH5(rid);
+    if (plain != null) return plain;
+    return _lyricLrcx(rid);
   }
 
-  Future<String?> _lyricOnce(String rid) async {
+  Future<String?> _lyricH5(String rid) async {
     try {
       final res = await _dio.get<dynamic>(
         'https://m.kuwo.cn/newh5/singles/songinfoandlrc',
@@ -591,8 +589,6 @@ class KuwoApiClient {
         options: Options(
           headers: {
             'Referer': 'https://m.kuwo.cn/',
-            'Cookie': 'kw_token=$_token',
-            'csrf': _token,
             'User-Agent':
                 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) '
                 'AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
@@ -603,29 +599,88 @@ class KuwoApiClient {
       final lrclist = (json is Map && json['data'] is Map)
           ? (json['data'] as Map)['lrclist']
           : null;
-      if (lrclist is! List || lrclist.isEmpty) {
-        debugPrint(
-          '[Kuwo] 歌词空 rid=$rid status=${json is Map ? json['status'] : ''} '
-          'msg=${json is Map ? json['msg'] : ''}',
-        );
-        return null;
-      }
-      final buf = StringBuffer();
-      for (final line in lrclist) {
-        if (line is! Map) continue;
-        final t = double.tryParse('${line['time'] ?? ''}') ?? -1;
-        final text = (line['lineLyric'] ?? '').toString();
-        if (t < 0) continue;
-        final m = (t ~/ 60).toString().padLeft(2, '0');
-        final s = (t % 60).toStringAsFixed(2).padLeft(5, '0');
-        buf.writeln('[$m:$s]$text');
-      }
-      final lrc = buf.toString().trim();
-      return lrc.isEmpty ? null : lrc;
+      if (lrclist is! List || lrclist.isEmpty) return null;
+      return _linesToLrc(lrclist);
     } catch (e) {
       debugPrint('[Kuwo] 歌词异常：$e');
       return null;
     }
+  }
+
+  /// mobi `type=lyric`。正文在空行之后，zlib 里是 base64，再按 yeelion 异或，GBK。
+  Future<String?> _lyricLrcx(String rid) async {
+    try {
+      final res = await _dio.get<List<int>>(
+        'http://mobi.kuwo.cn/mobi.s',
+        queryParameters: {'f': 'web', 'type': 'lyric', 'rid': rid, 'lrcx': 1},
+        options: Options(
+          responseType: ResponseType.bytes,
+          headers: {'User-Agent': 'Mozilla/5.0'},
+        ),
+      );
+      final raw = res.data;
+      if (raw == null || raw.length < 32) return null;
+      final split = _blankLine(raw);
+      if (split < 0 || split >= raw.length) return null;
+      final inflated = zlib.decode(raw.sublist(split));
+      final packed = base64.decode(utf8.decode(inflated));
+      const key = 'yeelion';
+      for (var i = 0; i < packed.length; i++) {
+        packed[i] ^= key.codeUnitAt(i % key.length);
+      }
+      final text = gbk.decode(packed);
+      final lrc = _lrcxToLrc(text);
+      if (lrc == null) {
+        debugPrint('[Kuwo] lrcx 没有歌词 rid=$rid');
+      }
+      return lrc;
+    } catch (e) {
+      debugPrint('[Kuwo] lrcx 异常 rid=$rid $e');
+      return null;
+    }
+  }
+
+  static int _blankLine(List<int> bytes) {
+    for (var i = 0; i < bytes.length - 3; i++) {
+      if (bytes[i] == 13 &&
+          bytes[i + 1] == 10 &&
+          bytes[i + 2] == 13 &&
+          bytes[i + 3] == 10) {
+        return i + 4;
+      }
+      if (bytes[i] == 10 && bytes[i + 1] == 10) return i + 2;
+    }
+    return -1;
+  }
+
+  static String? _linesToLrc(List<dynamic> lrclist) {
+    final buf = StringBuffer();
+    for (final line in lrclist) {
+      if (line is! Map) continue;
+      final t = double.tryParse('${line['time'] ?? ''}') ?? -1;
+      final text = (line['lineLyric'] ?? '').toString();
+      if (t < 0 || text.trim().isEmpty) continue;
+      final m = (t ~/ 60).toString().padLeft(2, '0');
+      final s = (t % 60).toStringAsFixed(2).padLeft(5, '0');
+      buf.writeln('[$m:$s]$text');
+    }
+    final lrc = buf.toString().trim();
+    return lrc.isEmpty ? null : lrc;
+  }
+
+  /// `[00:00.000]<651,-651>死<1302,0>结` → `[00:00.000]死结`
+  static String? _lrcxToLrc(String text) {
+    final buf = StringBuffer();
+    final stamp = RegExp(r'^\[(\d{2}:\d{2}\.\d{2,3})\](.*)$');
+    for (final raw in text.split(RegExp(r'\r?\n'))) {
+      final m = stamp.firstMatch(raw.trim());
+      if (m == null) continue;
+      final body = m.group(2)!.replaceAll(RegExp(r'<[^>]*>'), '').trim();
+      if (body.isEmpty) continue;
+      buf.writeln('[${m.group(1)}]$body');
+    }
+    final lrc = buf.toString().trim();
+    return lrc.isEmpty ? null : lrc;
   }
 
   // ---- r.s 兜底搜索 ----
