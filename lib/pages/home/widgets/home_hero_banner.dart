@@ -603,10 +603,10 @@ class _CompactHeroCardState extends State<_CompactHeroCard>
   }
 }
 
-/// 首页 hero 的小 CD 封面：正圆、中心镂空小孔、外缘一圈细透明、播放时转起来。
+/// 首页 hero 的小 CD 封面：正圆、中心镂空小孔 + 轮毂浅环、播放时转起来。
 ///
-/// 跟播放页的黑胶同一个视觉语言，但克制很多——没有纹路和金环，就是
-/// 「圆形封面 + 中心孔 + 细透明边」。播放时 12 秒一圈，暂停停在当前角度。
+/// 照播放页 CD 同款盘面细节（中心孔 + 轮毂 + 外沿发丝），只是去掉了弧面反光。
+/// 边缘是干净的正圆，不做透明渐变。播放时 12 秒一圈，暂停停在当前角度。
 class _HomeHeroDisc extends StatefulWidget {
   final SongEntity? song;
   final double size;
@@ -669,22 +669,64 @@ class _HomeHeroDiscState extends State<_HomeHeroDisc>
             errorWidget: (_, _, _) => _HeroFallback(song: song),
           )
         : _HeroFallback(song: song);
-    // 圆环裁切（外圆 + 中心孔镂空）+ 外缘一圈细透明（径向渐变 dstIn）。
+    // 照播放页 CD：外圆 + 中心孔镂空（圆环裁切），轮毂与发丝画在 foreground、
+    // 不跟着封面转。边缘是干净的正圆，不做径向渐变（渐变会把边缘糊掉）。
     return RotationTransition(
       turns: _spin,
-      child: ClipPath(
-        clipper: const _HeroDiscClipper(holeRatio: 0.16),
-        child: ShaderMask(
-          shaderCallback: (bounds) => RadialGradient(
-            stops: const [0.80, 1.0],
-            colors: [Colors.white, Colors.white.withValues(alpha: 0.15)],
-          ).createShader(bounds),
-          blendMode: BlendMode.dstIn,
+      child: CustomPaint(
+        foregroundPainter: const _HeroCdSurfacePainter(),
+        child: ClipPath(
+          clipper: const _HeroDiscClipper(holeRatio: 0.125),
           child: SizedBox(width: widget.size, height: widget.size, child: art),
         ),
       ),
     );
   }
+}
+
+/// 首页 CD 的盘面细节（照播放页 `_CdSurfacePainter` 精简）：
+/// 轮毂浅色环 + 中心孔内壁暗边 + 外沿发丝。不画弧面反光——68px 太小看不清。
+class _HeroCdSurfacePainter extends CustomPainter {
+  const _HeroCdSurfacePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = size.shortestSide / 2;
+    final c = Offset(size.width / 2, size.height / 2);
+
+    // 轮毂：中心孔到夹持区之间，压一层浅色让它和印刷面区分开。
+    final hub = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addOval(Rect.fromCircle(center: c, radius: r * 0.27))
+      ..addOval(Rect.fromCircle(center: c, radius: r * 0.125));
+    canvas.drawPath(hub, Paint()..color = Colors.white.withValues(alpha: 0.30));
+
+    final hairline = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+
+    // 外沿发丝描边，把封面从背景里抬起来。
+    canvas.drawCircle(
+      c,
+      r - 0.5,
+      hairline..color = Colors.white.withValues(alpha: 0.28),
+    );
+    // 孔内壁暗边，孔才有厚度。
+    canvas.drawCircle(
+      c,
+      r * 0.125,
+      hairline..color = Colors.black.withValues(alpha: 0.45),
+    );
+    // 轮毂外沿暗边。
+    canvas.drawCircle(
+      c,
+      r * 0.27,
+      hairline..color = Colors.black.withValues(alpha: 0.22),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 /// 外圆减中心孔的圆环裁切，中心孔真镂空（能透出卡片底色）。
