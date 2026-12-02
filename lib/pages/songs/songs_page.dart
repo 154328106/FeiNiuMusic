@@ -768,8 +768,8 @@ class _SongsPageState extends State<SongsPage>
                               AppContentFrameStyle.outlined => 1.0,
                               AppContentFrameStyle.none => 0.0,
                             },
-                        addAutomaticKeepAlives: true,
-                        scrollCacheExtent: ScrollCacheExtent.pixels(300),
+                        addAutomaticKeepAlives: false,
+                        scrollCacheExtent: ScrollCacheExtent.pixels(120),
                         itemBuilder: (context, index) {
                           if (index >= songs.length) {
                             return const Center(

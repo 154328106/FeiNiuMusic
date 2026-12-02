@@ -1,5 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
 import '../../app/router/app_router.dart';
 import '../../app/services/netease/netease_api_client.dart';
@@ -222,6 +223,8 @@ class _NetEaseSearchPageState extends State<NetEaseSearchPage> {
             ? AppPageScaffold.scrollableBottomPadding(context)
             : 0,
       ),
+      scrollCacheExtent: ScrollCacheExtent.pixels(120),
+      addAutomaticKeepAlives: false,
       itemCount: _results.length,
       itemBuilder: (context, index) {
         final song = _results[index];
@@ -235,6 +238,7 @@ class _NetEaseSearchPageState extends State<NetEaseSearchPage> {
                     width: 48,
                     height: 48,
                     fit: BoxFit.cover,
+                    memCacheWidth: coverMemCachePx(context, 48),
                     placeholder: (_, _) => Container(
                       width: 48,
                       height: 48,

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
 import '../../app/services/local_favorites_store.dart';
 import '../../app/services/player_service.dart';
@@ -269,10 +270,14 @@ class _SourceFeedPageState extends State<SourceFeedPage> {
         16,
         AppPageScaffold.scrollableBottomPadding(context),
       ),
+      // 少预取几行，避免一次解码几十张封面。
+      scrollCacheExtent: ScrollCacheExtent.pixels(120),
+      addAutomaticKeepAlives: false,
       itemCount: _songs.length,
       itemBuilder: (context, index) {
         final song = _songs[index];
-        return AppContentRow(
+        return RepaintBoundary(
+          child: AppContentRow(
           isLast: index == _songs.length - 1,
           horizontalInset: 10,
           child: ListTile(
@@ -305,6 +310,7 @@ class _SourceFeedPageState extends State<SourceFeedPage> {
             onTap: () => _play(index),
             onLongPress: () => _showSongDetail(song),
           ),
+        ),
         );
       },
     );

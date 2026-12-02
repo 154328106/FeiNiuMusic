@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:signals_flutter/signals_flutter.dart' hide computed;
 
@@ -700,6 +701,7 @@ class _GenreCover extends StatelessWidget {
               width: coverSize,
               height: coverSize,
               fit: BoxFit.cover,
+              memCacheWidth: coverMemCachePx(context, coverSize),
               placeholder: (context, url) =>
                   _circlePlaceholder(theme, coverSize),
               errorWidget: (context, url, error) =>
@@ -1007,6 +1009,8 @@ class _GenreDetailPageState extends State<GenreDetailPage>
                 ),
                 Expanded(
                   child: ListView.builder(
+                    scrollCacheExtent: ScrollCacheExtent.pixels(120),
+                    addAutomaticKeepAlives: false,
                     controller: _scrollController,
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 160),
                     itemCount: songs.length + (_loadingMore.value ? 1 : 0),

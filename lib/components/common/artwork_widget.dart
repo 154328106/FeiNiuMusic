@@ -5,6 +5,16 @@ import 'package:signals_flutter/signals_flutter.dart';
 import '../../app/services/feiniu/api_client.dart';
 import '../../app/state/song_state.dart';
 
+/// 封面解码像素上限。
+///
+/// 列表和宫格的格子往往只有几十到一百多像素，却在解 500、800 的原图。
+/// 滑长了内存和解码会把主线程占满，播放页的碟片转圈也跟着掉帧。
+int coverMemCachePx(BuildContext context, double logicalSize) {
+  final px = (logicalSize * MediaQuery.devicePixelRatioOf(context)).round();
+  final cap = logicalSize <= 180 ? 480 : 960;
+  return px.clamp(48, cap);
+}
+
 class ArtworkWidget extends StatefulWidget {
   final SongEntity song;
   final double size;
@@ -35,6 +45,11 @@ class _ArtworkWidgetState extends State<ArtworkWidget> with SignalsMixin {
   bool? _lastReportedAvailable;
 
   Map<String, String> _authHeaders() => FeiNiuApiClient.imageAuthHeaders();
+
+  /// 列表用的小图。播放页大封面仍走原来的 500。
+  static String _thumbUrl(String url) => url
+      .replaceFirst(RegExp(r'/albumcover/\d+/'), '/albumcover/120/')
+      .replaceFirst(RegExp(r'/starheads/\d+/'), '/starheads/120/');
 
   /// 封面来源变化时重置上报状态。
   ///
@@ -104,18 +119,20 @@ class _ArtworkWidgetState extends State<ArtworkWidget> with SignalsMixin {
               size: FeiNiuApiClient.coverRequestSize,
               updatedAt: widget.song.updatedAt,
             );
+      // 列表格子只有几十像素。下 500 的大图、再各转一个加载圈，
+      // 滑几百首时解码会把主线程占满，播放页的 CD 转圈也跟着掉帧。
+      final thumb = size <= 96;
+      final requestUrl = thumb ? _thumbUrl(coverUrl) : coverUrl;
+      final cachePx = coverMemCachePx(context, size);
       child = ClipRRect(
         borderRadius: BorderRadius.circular(borderRadius),
         child: CachedNetworkImage(
-          imageUrl: coverUrl,
+          imageUrl: requestUrl,
           httpHeaders: isRemoteUrl ? null : _authHeaders(),
           width: size,
           height: size,
           fit: BoxFit.cover,
-          memCacheWidth: (size * MediaQuery.devicePixelRatioOf(context))
-              .round()
-              .clamp(64, 960),
-          // 真实封面解码成功 → 上报可用（供播放页判断是否旋转）
+          memCacheWidth: cachePx,
           imageBuilder: (context, imageProvider) {
             _report(true);
             return Image(
@@ -123,19 +140,22 @@ class _ArtworkWidgetState extends State<ArtworkWidget> with SignalsMixin {
               width: size,
               height: size,
               fit: BoxFit.cover,
+              gaplessPlayback: true,
             );
           },
-          placeholder: (context, url) => SizedBox(
-            width: size,
-            height: size,
-            child: Center(
-              child: SizedBox(
-                width: size * 0.35,
-                height: size * 0.35,
-                child: const CircularProgressIndicator(strokeWidth: 2),
-              ),
-            ),
-          ),
+          placeholder: (context, url) => thumb
+              ? placeholder
+              : SizedBox(
+                  width: size,
+                  height: size,
+                  child: Center(
+                    child: SizedBox(
+                      width: size * 0.35,
+                      height: size * 0.35,
+                      child: const CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ),
+                ),
           errorWidget: (context, url, error) {
             _report(false);
             return placeholder;

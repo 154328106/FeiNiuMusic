@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 import 'package:image_cropper/image_cropper.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -934,6 +935,7 @@ class _PlaylistCover extends StatelessWidget {
         width: size,
         height: size,
         fit: BoxFit.cover,
+        memCacheWidth: coverMemCachePx(context, size),
         placeholder: (context, url) =>
             SizedBox(width: size, height: size, child: placeholder),
         errorWidget: (context, url, error) =>
@@ -1312,6 +1314,8 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage>
                         child: ListView.builder(
                           controller: _scrollController,
                           padding: EdgeInsets.only(bottom: bottomInset),
+                          scrollCacheExtent: ScrollCacheExtent.pixels(120),
+                          addAutomaticKeepAlives: false,
                           itemCount:
                               _songs.value.length +
                               (_loadingMore.value ? 1 : 0),

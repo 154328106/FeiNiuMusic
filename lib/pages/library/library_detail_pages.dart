@@ -1201,6 +1201,7 @@ class _AlbumHeaderCover extends StatelessWidget {
           width: size,
           height: size,
           fit: BoxFit.cover,
+          memCacheWidth: coverMemCachePx(context, size),
           httpHeaders: FeiNiuApiClient.imageAuthHeaders(),
           errorWidget: (_, _, _) => Container(
             width: size,
@@ -1307,6 +1308,7 @@ class _ArtistCoverTile extends StatelessWidget {
             imageUrl: coverUrl,
             httpHeaders: FeiNiuApiClient.imageAuthHeaders(),
             fit: BoxFit.cover,
+            memCacheWidth: coverMemCachePx(context, size),
             placeholder: (context, url) => placeholder,
             errorWidget: (context, url, error) => placeholder,
           ),

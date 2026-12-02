@@ -1,6 +1,7 @@
 import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:url_launcher/url_launcher.dart';
 
@@ -225,6 +226,8 @@ class _DownloadsPageState extends State<DownloadsPage> {
         16,
         AppPageScaffold.scrollableBottomPadding(context),
       ),
+      scrollCacheExtent: ScrollCacheExtent.pixels(120),
+      addAutomaticKeepAlives: false,
       itemCount: _records.length,
       itemBuilder: (context, index) {
         final record = _records[index];

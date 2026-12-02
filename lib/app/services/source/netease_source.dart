@@ -495,6 +495,16 @@ class NetEaseSource implements MusicSource {
   }
 
   @override
+  Future<List<SongEntity>> playlistSongsProgressive(
+    String playlistId,
+    void Function(List<SongEntity> songs) onUpdate,
+  ) async {
+    final songs = await playlistSongs(playlistId);
+    onUpdate(songs);
+    return songs;
+  }
+
+  @override
   Future<List<SongEntity>> playlistSongs(String playlistId) async {
     final raw = SongSource.decodeNetease(playlistId);
     final numeric = raw != null ? int.tryParse(raw.toString()) : null;

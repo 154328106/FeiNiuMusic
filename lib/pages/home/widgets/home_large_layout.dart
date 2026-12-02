@@ -455,6 +455,7 @@ class _PlaylistCard extends StatelessWidget {
                       ),
                       httpHeaders: FeiNiuApiClient.imageAuthHeaders(),
                       fit: BoxFit.cover,
+                      memCacheWidth: coverMemCachePx(context, 150),
                       placeholder: (_, _) => _placeholder(context),
                       errorWidget: (_, _, _) => _placeholder(context),
                     ),

@@ -232,6 +232,16 @@ class FeiniuSource implements MusicSource {
   }
 
   @override
+  Future<List<SongEntity>> playlistSongsProgressive(
+    String playlistId,
+    void Function(List<SongEntity> songs) onUpdate,
+  ) async {
+    final songs = await playlistSongs(playlistId);
+    onUpdate(songs);
+    return songs;
+  }
+
+  @override
   Future<List<SongEntity>> playlistSongs(String playlistId) async {
     if (playlistId.startsWith(_artistPrefix)) {
       try {

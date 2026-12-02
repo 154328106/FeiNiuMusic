@@ -393,6 +393,7 @@ class _SearchPageState extends State<SearchPage> {
                             width: 48,
                             height: 48,
                             fit: BoxFit.cover,
+                            memCacheWidth: coverMemCachePx(context, 48),
                             errorWidget: (_, _, _) => _albumPlaceholder(theme),
                           ),
                         )

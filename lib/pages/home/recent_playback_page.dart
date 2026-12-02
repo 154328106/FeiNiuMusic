@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:signals_flutter/signals_flutter.dart' hide computed;
 
 import '../../components/index.dart';
@@ -494,6 +495,8 @@ class _RecentPlaybackPageState extends State<RecentPlaybackPage>
                               controller: _scrollController,
                               physics: const AlwaysScrollableScrollPhysics(),
                               padding: EdgeInsets.fromLTRB(16, 0, 16, 160),
+                              scrollCacheExtent: ScrollCacheExtent.pixels(120),
+                              addAutomaticKeepAlives: false,
                             itemCount:
                                 songs.length + (_loadingMore.value ? 1 : 0),
                             itemBuilder: (context, index) {

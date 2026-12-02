@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
 import 'package:flutter_lyric/core/lyric_model.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1105,6 +1106,7 @@ class _PlaylistSheetState extends State<_PlaylistSheet> {
                             child: ReorderableListView.builder(
                               scrollController: _controller,
                               itemExtent: _itemExtent,
+                              scrollCacheExtent: ScrollCacheExtent.pixels(120),
                               buildDefaultDragHandles: false,
                               proxyDecorator: (child, index, animation) {
                                 return AnimatedBuilder(

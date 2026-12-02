@@ -327,6 +327,16 @@ class MiguSource implements MusicSource {
   }
 
   @override
+  Future<List<SongEntity>> playlistSongsProgressive(
+    String playlistId,
+    void Function(List<SongEntity> songs) onUpdate,
+  ) async {
+    final songs = await playlistSongs(playlistId);
+    onUpdate(songs);
+    return songs;
+  }
+
+  @override
   Future<List<SongEntity>> playlistSongs(String playlistId) async {
     // 歌手：mga:<歌手 id> 取这个歌手的歌。旧入口是歌手名，不是纯数字就按名字搜。
     if (playlistId.startsWith('mga:')) {

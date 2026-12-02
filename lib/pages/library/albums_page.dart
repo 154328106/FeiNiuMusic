@@ -735,6 +735,7 @@ class _AlbumCover extends StatelessWidget {
         width: size,
         height: size,
         fit: BoxFit.cover,
+        memCacheWidth: coverMemCachePx(context, size),
         placeholder: (context, url) =>
             SizedBox(width: size, height: size, child: placeholder),
         errorWidget: (context, url, error) =>

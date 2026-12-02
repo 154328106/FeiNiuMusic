@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
 import '../../app/services/player_service.dart';
 import '../../app/services/source/music_source.dart';
@@ -180,6 +181,8 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
             ? AppPageScaffold.scrollableBottomPadding(context)
             : 0,
       ),
+      scrollCacheExtent: ScrollCacheExtent.pixels(120),
+      addAutomaticKeepAlives: false,
       itemCount: _results.length,
       itemBuilder: (context, index) {
         final song = _results[index];

@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import '../../../app/services/feiniu/api_client.dart';
+import '../../../components/common/artwork_widget.dart';
 import '../../../app/state/settings_layout_state.dart';
 import '../../../components/focus/tv_focusable.dart';
 
@@ -131,6 +132,7 @@ class _CarouselCard extends StatelessWidget {
                         width: coverSize,
                         height: coverSize,
                         fit: BoxFit.cover,
+                        memCacheWidth: coverMemCachePx(context, coverSize),
                         placeholder: (_, _) => _coverPlaceholder(),
                         errorWidget: (_, _, _) => _coverPlaceholder(),
                       ),
