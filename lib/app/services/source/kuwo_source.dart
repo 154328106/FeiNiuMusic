@@ -293,18 +293,23 @@ class KuwoSource implements MusicSource {
       // 「我喜欢听」这张官方歌单不带封面（pl3_getuserlists 不给 pic），
       // 登录后歌单列表里它一直是白板。用第一首歌的封面兜底。
       if ((cover == null || cover.isEmpty) && p.favorite) {
-        cover = await _firstSongCover(p.id);
+        cover = await _randomSongCover(p.id);
       }
       out.add(SourcePlaylist(id: 'kwu:${p.id}', name: p.name, coverId: cover));
     }
     return out;
   }
 
-  /// 歌单第一首歌的封面。失败或空歌单返回 null，保持白板不报错。
-  Future<String?> _firstSongCover(String pid) async {
+  /// 歌单里随机一首歌的封面（每次进随机换一张）。失败或空歌单返回 null。
+  Future<String?> _randomSongCover(String pid) async {
     try {
-      final songs = await _api.userPlaylistSongs(pid, limit: 1);
-      return songs.isNotEmpty ? songs.first.coverUrl : null;
+      final songs = await _api.userPlaylistSongs(pid, limit: 20);
+      final covers = [
+        for (final s in songs)
+          if (s.coverUrl != null && s.coverUrl!.isNotEmpty) s.coverUrl!,
+      ];
+      if (covers.isEmpty) return null;
+      return covers[DateTime.now().millisecondsSinceEpoch % covers.length];
     } catch (_) {
       return null;
     }

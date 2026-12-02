@@ -103,7 +103,7 @@ class QQSource implements MusicSource {
   Future<List<QQPlaylist>> _ensurePlaylists() async {
     final cached = _playlistCache;
     if (cached != null && cached.isNotEmpty) return cached;
-    final lists = await _api.recommendPlaylists(limit: 12);
+    final lists = await _api.recommendPlaylists(limit: 30);
     // 空结果不进缓存：上一版缓存了空列表，之后每次都直接返回空，
     // 连一条日志都不打，排查时看不出是「拉过了但没有」还是「压根没拉」。
     if (lists.isNotEmpty) _playlistCache = lists;
@@ -215,11 +215,13 @@ class QQSource implements MusicSource {
       await Future.wait([
         for (final name in batch)
           () async {
-            final hits = await _api.searchArtists(name, limit: 1);
-            if (hits.isNotEmpty) {
+            // 搜索歌手接口返回乱数据，改走搜歌抠 mid，头像用 T001 前缀拼。
+            final mid = await _api.findSingerMid(name);
+            if (mid != null) {
               _artistInfo[name] = (
-                mid: hits.first.mid,
-                avatar: hits.first.avatar,
+                mid: mid,
+                avatar:
+                    'https://y.gtimg.cn/music/photo_new/T001R300x300M000$mid.jpg',
               );
             }
           }(),

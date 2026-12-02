@@ -249,6 +249,23 @@ class QQApiClient {
     }
   }
 
+  /// 从搜索的歌里抠出该歌手的 mid。搜索歌手接口（search_type:1）返回乱数据
+  /// （搜「周杰伦」出「刘若英」），不可靠，改走搜歌：从歌曲的 singer 字段里
+  /// 找名字精确匹配的那条，取它的 mid。
+  Future<String?> findSingerMid(String name) async {
+    try {
+      final songs = await searchSongs(name, limit: 5);
+      for (final s in songs) {
+        for (final singer in s.singers) {
+          if (singer.name == name) return singer.mid;
+        }
+      }
+      return null;
+    } on QQApiException catch (_) {
+      return null;
+    }
+  }
+
   /// 歌手详情 + 热门歌曲。
   ///
   /// param 是 `singermid`（全小写）——实测 `singerMid` 会回 code=400 空数据。
@@ -538,18 +555,74 @@ class QQApiClient {
   }
 
   Future<List<QQSong>> playlistSongs(int tid) async {
-    final json = await _getJson(
-      'https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg'
-      '?type=1&json=1&utf8=1&onlysong=0&new_format=1&disstid=$tid'
-      '&loginUin=0&hostUin=0&format=json&inCharset=utf8&outCharset=utf-8'
-      '&notice=0&platform=yqq.json&needNewCode=0',
-      referer: 'https://y.qq.com/n/yqq/playlist',
-    );
-    final cdlist =
-        (json['cdlist'] as List?)?.whereType<Map<String, dynamic>>().toList() ??
-        const [];
-    if (cdlist.isEmpty) return const [];
-    return _toSongs(cdlist.first['songlist'] as List?);
+    // 老接口 fcg_ucc 对部分歌单（尤其新歌单）返回 cdlist=null，退回 CgiGetDiss。
+    final viaUcc = await _playlistSongsViaUcc(tid);
+    if (viaUcc.isNotEmpty) return viaUcc;
+    debugPrint('[QQ] fcg_ucc 歌单 $tid 为空，退回 CgiGetDiss');
+    return _playlistSongsViaDiss(tid);
+  }
+
+  Future<List<QQSong>> _playlistSongsViaUcc(int tid) async {
+    try {
+      final json = await _getJson(
+        'https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg'
+        '?type=1&json=1&utf8=1&onlysong=0&new_format=1&disstid=$tid'
+        '&loginUin=0&hostUin=0&format=json&inCharset=utf8&outCharset=utf-8'
+        '&notice=0&platform=yqq.json&needNewCode=0',
+        referer: 'https://y.qq.com/n/yqq/playlist',
+      );
+      final cdlist =
+          (json['cdlist'] as List?)
+              ?.whereType<Map<String, dynamic>>()
+              .toList() ??
+          const [];
+      if (cdlist.isEmpty) return const [];
+      return _toSongs(cdlist.first['songlist'] as List?);
+    } on QQApiException catch (e) {
+      debugPrint('[QQ] fcg_ucc 歌单 $tid 失败：${e.message}');
+      return const [];
+    }
+  }
+
+  /// 官方歌单详情（musicu CgiGetDiss）。分页取，字段和 fcg_ucc 同构。
+  Future<List<QQSong>> _playlistSongsViaDiss(int tid, {int limit = 300}) async {
+    final out = <QQSong>[];
+    final seen = <String>{};
+    const page = 30;
+    for (var begin = 0; out.length < limit; begin += page) {
+      final json = await _musicuCall({
+        'comm': {
+          'ct': 24,
+          'cv': 4747474,
+          'platform': 'yqq.json',
+          'uin': '0',
+          'format': 'json',
+        },
+        'req_0': {
+          'module': 'music.srfDissInfo.DissInfo',
+          'method': 'CgiGetDiss',
+          'param': {
+            'disstid': tid,
+            'onlysonglist': 0,
+            'song_begin': begin,
+            'song_num': page,
+          },
+        },
+      });
+      final data = json['req_0'];
+      if (data is! Map) break;
+      final batch = _toSongs((data['data'] as Map?)?['songlist'] as List?);
+      if (batch.isEmpty) break;
+      var added = 0;
+      for (final s in batch) {
+        if (seen.add(s.mid)) {
+          out.add(s);
+          added++;
+        }
+      }
+      if (added == 0 || batch.length < page) break;
+    }
+    return out.length <= limit ? out : out.sublist(0, limit);
   }
 
   /// 排行榜歌曲。topid：26 热歌榜、27 新歌榜、62 飙升榜。
