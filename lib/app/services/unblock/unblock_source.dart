@@ -355,6 +355,7 @@ class UnblockSourceService {
         durationMs,
         platform: platform,
         background: isBackground,
+        name: name,
       );
     }
 
@@ -439,6 +440,7 @@ class UnblockSourceService {
       durationMs,
       platform: platform,
       background: background,
+      name: name,
     );
     if (kwUrl != null) _lastSourceLabel = '免费源';
     return kwUrl;
@@ -569,6 +571,7 @@ class UnblockSourceService {
     int durationMs, {
     required String platform,
     required bool background,
+    String? name,
   }) async {
     if (!freeFallbackActive) return null;
     final query = keyword ?? '';
@@ -576,6 +579,7 @@ class UnblockSourceService {
     if (query.trim().isEmpty) return null;
     final url = await FreeUnblockSources.resolve(
       keyword: query,
+      name: name,
       durationMs: durationMs,
       quality: effectiveQuality,
     );

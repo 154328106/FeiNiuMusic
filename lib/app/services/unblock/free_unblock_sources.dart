@@ -33,30 +33,38 @@ class FreeUnblockSources {
 
   /// 按关键词逐个音源试，先拿到地址的赢。
   ///
-  /// [keyword] 是「歌名 歌手」，[durationMs] 用来在搜索结果里挑对版本 ——
+  /// [keyword] 是「歌名 歌手」，[name] 是纯歌名（用来精确匹配，避免串到同名
+  /// 翻唱/现场版），[durationMs] 用来在搜索结果里挑对版本 ——
   /// 少了它很容易匹配到现场版、翻唱或者串烧。
   ///
-  /// 这两家都是「搜歌名再比时长」，跟歌来自哪个平台无关，所以 QQ / 酷狗的
+  /// 这两家都是「搜歌名再比歌名+时长」，跟歌来自哪个平台无关，所以 QQ / 酷狗的
   /// 歌照样走得通 —— 之前把整条链按 platform=='wy' 拦掉是堵死了自己的退路。
   static Future<String?> resolve({
     required String keyword,
     required int durationMs,
+    String? name,
     String? quality,
   }) async {
     if (keyword.trim().isEmpty) return null;
 
-    final kugou = await _kugou(keyword, durationMs);
+    final kugou = await _kugou(keyword, name, durationMs);
     if (kugou != null) {
       debugPrint('[Unblock] 酷狗命中 $keyword');
       return kugou;
     }
-    final kuwo = await _kuwo(keyword, durationMs, quality);
+    final kuwo = await _kuwo(keyword, name, durationMs, quality);
     if (kuwo != null) {
       debugPrint('[Unblock] 酷我命中 $keyword');
       return kuwo;
     }
     return null;
   }
+
+  /// 歌名归一：去括号注记、空白与常见标点，转小写，用来比歌名。
+  static String _normTitle(String s) => s
+      .replaceAll(RegExp(r'[（(\[【][^）)\]】]*[）)\]】]'), '')
+      .replaceAll(RegExp(r'[\s·・\-—_,，.。!！?？:：/&、]+'), '')
+      .toLowerCase();
 
   static Future<String?> _get(String url, {String? userAgent}) async {
     try {
@@ -84,18 +92,28 @@ class FreeUnblockSources {
     }
   }
 
-  /// UNM 的挑选规则：前 5 条里第一条时长差在 5 秒内的，都不满足就取第一条。
+  /// 挑选规则：前 8 条里第一条「歌名匹配 + 时长差 5 秒内」的。
+  ///
+  /// 不再「都不满足就取第一条」——那样会把同名翻唱/无关歌顶进队列（搜
+  /// 「夜访巴赫曲」命中「小天使」就是这么来的）。挑不到就返回 null，宁可放弃。
   static T? _selectMatch<T>(
     List<T> list,
     int durationMs,
     int Function(T) durationOf,
+    String? name,
+    String Function(T) nameOf,
   ) {
     if (list.isEmpty) return null;
-    for (final item in list.take(5)) {
+    final target = name == null ? '' : _normTitle(name);
+    for (final item in list.take(8)) {
+      final normed = _normTitle(nameOf(item));
+      final nameOk =
+          target.isEmpty || normed == target || normed.contains(target);
       final d = durationOf(item);
-      if (d > 0 && (d - durationMs).abs() < 5000) return item;
+      final timeOk = d <= 0 || durationMs <= 0 || (d - durationMs).abs() < 5000;
+      if (nameOk && timeOk) return item;
     }
-    return list.first;
+    return null;
   }
 
   static String _https(String url) =>
@@ -160,7 +178,11 @@ class FreeUnblockSources {
 
   // ---- 酷狗 ----
 
-  static Future<String?> _kugou(String keyword, int durationMs) async {
+  static Future<String?> _kugou(
+    String keyword,
+    String? name,
+    int durationMs,
+  ) async {
     final query = Uri.encodeQueryComponent(keyword);
     final body = await _get(
       'https://mobilecdn.kugou.com/api/v3/search/song'
@@ -172,7 +194,8 @@ class FreeUnblockSources {
     final info = data['info'];
     if (info is! List) return null;
 
-    final songs = <({String hash, String albumId, int durationMs})>[];
+    final songs =
+        <({String hash, String albumId, String name, int durationMs})>[];
     for (final item in info) {
       if (item is! Map) continue;
       final hash = item['hash'];
@@ -182,10 +205,17 @@ class FreeUnblockSources {
       songs.add((
         hash: hash,
         albumId: rawAlbum is String ? rawAlbum : '${rawAlbum ?? 0}',
+        name: (item['songname'] ?? item['filename'] ?? '').toString(),
         durationMs: (seconds is int ? seconds : 0) * 1000,
       ));
     }
-    final match = _selectMatch(songs, durationMs, (s) => s.durationMs);
+    final match = _selectMatch(
+      songs,
+      durationMs,
+      (s) => s.durationMs,
+      name,
+      (s) => s.name,
+    );
     if (match == null) return null;
 
     // 取流地址要一个 key：md5(hash + "kgcloudv2")。
@@ -206,6 +236,7 @@ class FreeUnblockSources {
 
   static Future<String?> _kuwo(
     String keyword,
+    String? name,
     int durationMs,
     String? quality,
   ) async {
@@ -225,7 +256,7 @@ class FreeUnblockSources {
     final abslist = musicpage['abslist'];
     if (abslist is! List) return null;
 
-    final songs = <({String rid, int durationMs})>[];
+    final songs = <({String rid, String name, int durationMs})>[];
     for (final item in abslist) {
       if (item is! Map) continue;
       final musicrid = item['MUSICRID'];
@@ -234,9 +265,19 @@ class FreeUnblockSources {
       if (rid.isEmpty) continue;
       final raw = item['DURATION'];
       final seconds = raw is int ? raw : int.tryParse('${raw ?? ''}') ?? 0;
-      songs.add((rid: rid, durationMs: seconds * 1000));
+      songs.add((
+        rid: rid,
+        name: (item['SONGNAME'] ?? item['NAME'] ?? '').toString(),
+        durationMs: seconds * 1000,
+      ));
     }
-    final match = _selectMatch(songs, durationMs, (s) => s.durationMs);
+    final match = _selectMatch(
+      songs,
+      durationMs,
+      (s) => s.durationMs,
+      name,
+      (s) => s.name,
+    );
     if (match == null) return null;
 
     // 海棠按 rid 换地址，level=lossless 时给完整 FLAC。

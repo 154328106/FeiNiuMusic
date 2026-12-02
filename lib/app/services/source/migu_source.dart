@@ -197,6 +197,7 @@ class MiguSource implements MusicSource {
     (id: '23189399', name: '内地榜'),
     (id: '23189800', name: '港台榜'),
     (id: '76557036', name: '彩铃分贝榜'),
+    (id: '15279290', name: '新歌速递'),
   ];
 
   /// 官方目录拿不到时的兜底（目录里的 9 个 + 上面 3 个）。
