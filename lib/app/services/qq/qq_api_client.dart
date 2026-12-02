@@ -731,6 +731,10 @@ class QQApiClient {
         debugPrint('[QQ] $mid 地址被降级：result=$result');
         continue;
       }
+      // 有效 purl 形如 `C400<mid>.m4a` / `M500<mid>.mp3`，至少十几字符。
+      // 占位值（如 "." "/"）非空但拼出来是 tc.qq.com/. 这种打不开的根路径，
+      // 会骗过 Range 探测直接拿去播。这里长度兜底拦掉，让它落到解灰兜底。
+      if (value.length < 10 || !value.contains('.')) continue;
       purl = value;
       break;
     }
