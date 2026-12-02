@@ -935,7 +935,9 @@ class PlayerService with WidgetsBindingObserver {
     // 结果线上日志看不到 run 长度，我为此连猜错两次。
     _debugLog(
       'activateLocked kind=$targetKind '
-      'run=[${bounds.start},${bounds.end}] local=${bounds.localIndex}',
+      'run=[${bounds.start},${bounds.end}] local=${bounds.localIndex} '
+      'idx=$logicalIndex song=${list[logicalIndex].title} '
+      'runSongs=[${[for (var i = bounds.start; i <= bounds.end && i < list.length; i++) list[i].title].join(' | ')}]',
     );
 
     // 切换引擎：停止旧引擎，避免双音源/旧音频线程占用输出。
@@ -2918,12 +2920,19 @@ class PlayerService with WidgetsBindingObserver {
       return;
     }
     _orderBeforeShuffle ??= before;
+    final beforeTail = [
+      for (var i = cur; i < songs.length && i < cur + 4; i++) songs[i].title,
+    ];
     _applyQueuePerm(songs, cur + 1, perm);
     queue.value = songs;
     _engineOrderMatchesQueue = false;
+    final afterTail = [
+      for (var i = cur; i < queue.value.length && i < cur + 4; i++)
+        queue.value[i].title,
+    ];
     _debugLog(
-      'shuffleAfterCurrent 打乱 cur=$cur 后前3首: '
-      '${[for (final i in perm.take(3)) songs[cur + 1 + i].title].join(' | ')}',
+      'shuffleAfterCurrent cur=$cur 打乱前[$cur..]=${beforeTail.join(' | ')} '
+      '打乱后[$cur..]=${afterTail.join(' | ')}',
     );
     await _dropEngineItemsAfterCurrent();
   }
