@@ -44,6 +44,9 @@ class KugouSource implements MusicSource {
   final Set<int> _knownSingers = {};
   final Map<String, List<SourcePlaylist>> _artistCache = {};
 
+  /// 点过的榜单 id。和广场歌单编号会撞，认成歌单就会拿到空列表。
+  final Set<int> _rankIds = {};
+
   /// 曲目缓存。第二次点进同一个榜 / 歌单不再整页转圈。
   final Map<int, List<SongEntity>> _songListCache = {};
 
@@ -93,6 +96,7 @@ class KugouSource implements MusicSource {
     _knownSingers.clear();
     _artistCache.clear();
     _songListCache.clear();
+    _rankIds.clear();
     _cloudCache = null;
     _favoriteCache = null;
     _songInflight = null;
@@ -113,22 +117,61 @@ class KugouSource implements MusicSource {
     return filtered;
   }
 
-  /// 歌单广场。单独 catch —— 它是抓官网 HTML 的，页面改版就解不出来，
-  /// 不能让它把同一次调用里的榜单和云端歌单一起带走。
-  Future<List<KugouPlaylist>> _plazaPlaylists() async {
+  /// 歌单广场。JSON 按页取，调用方给的 [limit] 决定拿多少（推荐广场一共 600）。
+  Future<List<KugouPlaylist>> _plazaPlaylists({int limit = 600}) async {
     final cached = _plazaCache;
-    if (cached != null) return cached;
+    if (cached != null && cached.length >= limit) {
+      return cached.length <= limit ? cached : cached.sublist(0, limit);
+    }
     try {
-      final lists = await _api.plazaPlaylists(limit: 30);
+      final lists = await _api.plazaPlaylists(limit: limit);
       if (lists.isEmpty) {
-        debugPrint('[KugouSource] 歌单广场解析为空，官网页面可能改版了');
+        debugPrint('[KugouSource] 歌单广场解析为空');
       }
-      _plazaCache = lists;
+      _rememberPlaza(lists);
       return lists;
     } on KugouApiException catch (e) {
       debugPrint('[KugouSource] plazaPlaylists error: ${e.message}');
       return const [];
     }
+  }
+
+  void _rememberPlaza(List<KugouPlaylist> lists) {
+    final merged = <KugouPlaylist>[...?_plazaCache];
+    final seen = {for (final p in merged) p.id};
+    for (final p in lists) {
+      if (seen.add(p.id)) merged.add(p);
+    }
+    _plazaCache = merged;
+  }
+
+  static const List<({int id, String name})> _playlistAges = [
+    (id: 34, name: '80后'),
+    (id: 35, name: '90后'),
+    (id: 96, name: '00后'),
+  ];
+
+  /// 公开标签只剩年龄这一组。
+  Future<Map<String, List<String>>> playlistCategoryGroups() async => {
+        '年龄': [for (final tag in _playlistAges) tag.name],
+      };
+
+  Future<List<SourcePlaylist>> playlistsByCategory(String cat) async {
+    for (final tag in _playlistAges) {
+      if (tag.name != cat) continue;
+      final lists = await _api.categoryPlaylists(tag.id);
+      _rememberPlaza(lists);
+      return [
+        for (final p in lists)
+          SourcePlaylist(
+            id: '$id:${p.id}',
+            name: p.name,
+            coverId: p.coverUrl,
+            trackCount: p.trackCount,
+          ),
+      ];
+    }
+    return playlists(limit: 600);
   }
 
   /// 新碟上架。免登录。返回的是 [SourcePlaylist]，点进去按专辑取歌。
@@ -384,28 +427,38 @@ class KugouSource implements MusicSource {
     }
   }
 
+  /// 全部公开榜，一共 55 个。id 形如 kugou:<榜单 id>。
+  Future<List<SourcePlaylist>> toplists() async {
+    var ranks = _rankCache;
+    if (ranks == null || ranks.isEmpty) {
+      ranks = await _api.rankList(limit: 80);
+      if (ranks.isNotEmpty) _rankCache = ranks;
+    }
+    for (final rank in ranks) {
+      _rankIds.add(rank.id);
+    }
+    return [
+      for (final rank in ranks)
+        SourcePlaylist(
+          id: '$id:${rank.id}',
+          name: rank.name,
+          coverId: rank.coverUrl,
+          trackCount: rank.trackCount,
+        ),
+    ];
+  }
+
   @override
   Future<List<SourcePlaylist>> playlists({int limit = 10}) async {
     try {
-      final cached = _rankCache;
-      final ranks = (cached != null && cached.isNotEmpty)
-          ? cached
-          : await _api.rankList(limit: 55);
-      if (ranks.isNotEmpty) _rankCache = ranks;
-      // 登录了就把自己的歌单排前面 —— 那才是用户想点的。
-      //
-      // 三段的配额：云端歌单（几个）→ 榜单 20 个 → 歌单广场 30 个，合计五十来条，
-      // 调用方给的 limit 要够装（首页那个入口传 60）。
-      //
-      // 榜单不全放：ocean 接口能给 55 个，全塞进来会把广场整个挤到 limit 之外，
-      // 而广场才是「发现新歌单」的那块。20 个够覆盖常看的那几个榜。
+      // 只放歌单：自己的云端歌单在前，后面是广场。榜单走单独的排行榜入口。
+      final plaza = await _plazaPlaylists(limit: limit < 30 ? 30 : limit);
       final lists = [
         ...await _cloudPlaylists(),
-        ...ranks.take(20),
-        ...await _plazaPlaylists(),
+        ...plaza.take(limit),
       ];
       return [
-        for (final p in lists.take(limit))
+        for (final p in lists)
           SourcePlaylist(
             id: '$id:${p.id}',
             name: p.name,
@@ -466,8 +519,21 @@ class KugouSource implements MusicSource {
     if (albums.any((p) => p.id == listId)) {
       return map(await _api.albumSongs(listId, limit: 100));
     }
+    if (_rankIds.contains(listId)) {
+      final raw = await _api.rankSongs(
+        listId,
+        limit: 500,
+        onPage: (page) => onUpdate(map(page)),
+      );
+      return map(raw);
+    }
     if (plaza.any((p) => p.id == listId)) {
-      return map(await _api.specialSongs(listId, limit: 100));
+      final raw = await _api.specialSongs(
+        listId,
+        limit: 500,
+        onPage: (page) => onUpdate(map(page)),
+      );
+      return map(raw);
     }
     if (cloud.any((p) => p.id == listId)) {
       return map(await _api.userPlaylistSongs(listId));

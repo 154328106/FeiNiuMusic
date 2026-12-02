@@ -381,7 +381,7 @@ class KugouApiClient {
   }) async {
     final seen = <String>{};
     final songs = <KugouSong>[];
-    for (var page = 1; page <= 4 && songs.length < limit; page++) {
+    for (var page = 1; page <= 20 && songs.length < limit; page++) {
       final json = await _getJson(
         'https://m.kugou.com/rank/info?rankid=$rankId&page=$page&json=true',
       );
@@ -571,13 +571,105 @@ class KugouApiClient {
     return response.data ?? '';
   }
 
+  /// 按标签取歌单。公开目录现在稳定的是年龄：80后 34、90后 35、00后 96。
+  Future<List<KugouPlaylist>> categoryPlaylists(
+    int categoryId, {
+    int limit = 600,
+  }) async {
+    final out = <KugouPlaylist>[];
+    final seen = <int>{};
+    for (var page = 1; out.length < limit && page <= 20; page++) {
+      final json = await _getJson(
+        'https://mobilecdn.kugou.com/api/v3/category/special'
+        '?categoryid=$categoryId&page=$page&pagesize=30&plat=0',
+      );
+      final info = _at(json, ['data', 'info']) as List? ?? const [];
+      if (info.isEmpty) break;
+      final added = _addSpecials(out, seen, info, limit);
+      if (added == 0 || info.length < 30) break;
+    }
+    debugPrint('[Kugou] 分类歌单 $categoryId ${out.length} 个');
+    return out;
+  }
+
+  int _addSpecials(
+    List<KugouPlaylist> out,
+    Set<int> seen,
+    List<dynamic> info,
+    int limit,
+  ) {
+    var added = 0;
+    for (final item in info.whereType<Map<String, dynamic>>()) {
+      final id = item['specialid'] as num?;
+      final name = item['specialname']?.toString().trim() ?? '';
+      if (id == null || name.isEmpty || !seen.add(id.toInt())) continue;
+      var cover = item['imgurl']?.toString();
+      if (cover != null) cover = cover.replaceAll('{size}', '400');
+      final songs = item['songcount'];
+      final count = songs is num ? songs.toInt() : int.tryParse('$songs') ?? 0;
+      out.add(
+        KugouPlaylist(
+          id: id.toInt(),
+          name: name,
+          coverUrl: (cover == null || cover.isEmpty) ? null : cover,
+          trackCount: count,
+        ),
+      );
+      added++;
+      if (out.length >= limit) break;
+    }
+    return added;
+  }
+
   /// 歌单广场。免登录。
   ///
-  /// 页面同时给出 specialid 和 gcid，这里只留 specialid —— 按 gcid 取歌要走
-  /// 带签名的 gateway（`/pubsongs/v2/get_other_list_file_nofilt`，实测在没有
-  /// dfid 的情况下一律 `error_code 20010`），而 [specialSongs] 用的免签名接口
-  /// 只认 specialid，正好绕开设备注册那条死路。
+  /// 手机站 `plist/index` 一页 30 个，推荐广场一共 600。这里按 [limit] 翻页。
+  /// JSON 拿不到再抓官网 HTML。
   Future<List<KugouPlaylist>> plazaPlaylists({int limit = 30}) async {
+    try {
+      final fromJson = await _plazaFromJson(limit);
+      if (fromJson.isNotEmpty) return fromJson;
+    } on KugouApiException catch (e) {
+      debugPrint('[Kugou] 歌单 JSON 失败，回落网页：${e.message}');
+    }
+    return _plazaFromHtml(limit);
+  }
+
+  Future<List<KugouPlaylist>> _plazaFromJson(int limit) async {
+    final result = <KugouPlaylist>[];
+    final seen = <int>{};
+    for (var page = 1; result.length < limit && page <= 20; page++) {
+      final json = await _getJson(
+        'https://m.kugou.com/plist/index?json=true&page=$page',
+      );
+      final info = _at(json, ['plist', 'list', 'info']) as List? ?? const [];
+      if (info.isEmpty) break;
+      var added = 0;
+      for (final item in info.whereType<Map<String, dynamic>>()) {
+        final id = item['specialid'] as num?;
+        final name = item['specialname']?.toString() ?? '';
+        if (id == null || name.isEmpty || !seen.add(id.toInt())) continue;
+        var cover = item['imgurl']?.toString();
+        if (cover != null) cover = cover.replaceAll('{size}', '400');
+        final tracks = item['songcount'];
+        result.add(
+          KugouPlaylist(
+            id: id.toInt(),
+            name: name,
+            coverUrl: (cover == null || cover.isEmpty) ? null : cover,
+            trackCount: tracks is num ? tracks.toInt() : 0,
+          ),
+        );
+        added++;
+        if (result.length >= limit) break;
+      }
+      if (added == 0 || info.length < 30) break;
+    }
+    debugPrint('[Kugou] 歌单广场 ${result.length} 个（JSON）');
+    return result;
+  }
+
+  Future<List<KugouPlaylist>> _plazaFromHtml(int limit) async {
     final html = await _getText('https://www.kugou.com/yy/html/special.html');
     final result = <KugouPlaylist>[];
     final seen = <int>{};
@@ -610,10 +702,14 @@ class KugouApiClient {
   ///
   /// 走免签名的 mobilecdn 老接口（和搜索同一家主机），不需要 dfid。
   /// 一页 30 首，翻到够为止。
-  Future<List<KugouSong>> specialSongs(int specialId, {int limit = 60}) async {
+  Future<List<KugouSong>> specialSongs(
+    int specialId, {
+    int limit = 500,
+    void Function(List<KugouSong> soFar)? onPage,
+  }) async {
     final seen = <String>{};
     final songs = <KugouSong>[];
-    for (var page = 1; page <= 4 && songs.length < limit; page++) {
+    for (var page = 1; page <= 20 && songs.length < limit; page++) {
       final json = await _getJson(
         'https://mobilecdn.kugou.com/api/v3/special/song'
         '?specialid=$specialId&page=$page&pagesize=30',
@@ -623,9 +719,9 @@ class KugouApiClient {
       for (final song in batch) {
         if (seen.add(song.hash)) songs.add(song);
       }
+      onPage?.call(List<KugouSong>.of(songs));
+      if (batch.length < 30) break;
     }
-    // 带上 specialid：日志要能证明「这条是我这次请求产生的」，否则并发下
-    // 分不清是哪个歌单的结果。
     debugPrint('[Kugou] 广场歌单 $specialId 取到 ${songs.length} 首');
     return songs.length <= limit ? songs : songs.sublist(0, limit);
   }

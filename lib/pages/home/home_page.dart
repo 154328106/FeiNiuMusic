@@ -907,17 +907,22 @@ class _HomePageState extends State<HomePage>
       final source = KugouSource.instance;
       return [
         HomeShortcutItem(
-          icon: Icons.wb_sunny_rounded,
-          label: '每日推荐',
-          accent: const Color(0xFFF97316),
-          onTap: () => _openSourceSongList('每日推荐', source.dailyRecommend),
+          icon: Icons.leaderboard_rounded,
+          label: '排行榜',
+          accent: const Color(0xFFEC4899),
+          onTap: () => _openSourcePlaylists('排行榜', source.toplists),
         ),
-        // 这一格的来历：先是「私人漫游」（官方接口对这个账号一律 200101，
-        // 永远走兜底、内容和别的入口重复，等于假入口），换成「新碟」后用户
-        // 反馈内容质量差（净是不认识的不知名歌手专辑），再换成「歌手」。
-        //
-        // `personalRadio()` 和 `albums()` 的实现都留着没删 —— 前者等 dfid
-        // 哪天通了，后者等「歌单」做成带 tab 的页面时直接接上。
+        HomeShortcutItem(
+          icon: Icons.queue_music_rounded,
+          label: '歌单',
+          accent: const Color(0xFF3B82F6),
+          onTap: () => _openSourcePlaylists(
+            '${source.label}歌单',
+            () => source.playlists(limit: 600),
+            categoriesLoader: source.playlistCategoryGroups,
+            categoryLoader: source.playlistsByCategory,
+          ),
+        ),
         HomeShortcutItem(
           icon: Icons.people_rounded,
           label: '歌手',
@@ -929,18 +934,6 @@ class _HomePageState extends State<HomePage>
             categoryLoader: source.artistsByCategory,
           ),
         ),
-        HomeShortcutItem(
-          icon: Icons.queue_music_rounded,
-          label: '歌单',
-          accent: const Color(0xFF3B82F6),
-          // 60 而不是 30：酷狗这块要装「云端歌单 + 20 个榜单 + 30 个歌单广场」，
-          // 传 30 的话广场只露一半，而广场是这个入口最有价值的部分。
-          onTap: () => _openSourcePlaylists(
-            '${source.label}歌单',
-            () => source.playlists(limit: 60),
-          ),
-        ),
-        // 「搜索」格换成「本地」（搜索在底部导航栏另有入口）。
         _localShortcut(),
       ];
     }
@@ -982,18 +975,6 @@ class _HomePageState extends State<HomePage>
           accent: const Color(0xFFEC4899),
           onTap: () => _openSourcePlaylists('排行榜', source.toplists),
         ),
-        // 「搜索」格换成「歌手」：点进去是热门歌手列表，再点就是该歌手的歌。
-        HomeShortcutItem(
-          icon: Icons.people_rounded,
-          label: '歌手',
-          accent: const Color(0xFF14B8A6),
-          onTap: () => _openSourcePlaylists(
-            '歌手',
-            source.artists,
-            categoriesLoader: source.artistCategoryGroups,
-            categoryLoader: source.artistsByCategory,
-          ),
-        ),
         HomeShortcutItem(
           icon: Icons.queue_music_rounded,
           label: '歌单',
@@ -1003,6 +984,17 @@ class _HomePageState extends State<HomePage>
             () => source.playlists(limit: 30),
             categoriesLoader: source.playlistCategoryGroups,
             categoryLoader: source.playlistsByCategory,
+          ),
+        ),
+        HomeShortcutItem(
+          icon: Icons.people_rounded,
+          label: '歌手',
+          accent: const Color(0xFF14B8A6),
+          onTap: () => _openSourcePlaylists(
+            '歌手',
+            source.artists,
+            categoriesLoader: source.artistCategoryGroups,
+            categoryLoader: source.artistsByCategory,
           ),
         ),
         _localShortcut(),
@@ -1018,12 +1010,6 @@ class _HomePageState extends State<HomePage>
           onTap: () => _openSourcePlaylists('排行榜', source.toplists),
         ),
         HomeShortcutItem(
-          icon: Icons.people_rounded,
-          label: '歌手',
-          accent: const Color(0xFF14B8A6),
-          onTap: () => _openSourcePlaylists('热门歌手', source.artists),
-        ),
-        HomeShortcutItem(
           icon: Icons.queue_music_rounded,
           label: '歌单',
           accent: const Color(0xFF3B82F6),
@@ -1033,6 +1019,12 @@ class _HomePageState extends State<HomePage>
             categoriesLoader: source.playlistCategoryGroups,
             categoryLoader: source.playlistsByCategory,
           ),
+        ),
+        HomeShortcutItem(
+          icon: Icons.people_rounded,
+          label: '歌手',
+          accent: const Color(0xFF14B8A6),
+          onTap: () => _openSourcePlaylists('歌手', source.artists),
         ),
         _localShortcut(),
       ];
