@@ -90,7 +90,8 @@ class UnblockSourceService {
   static final UnblockSourceService instance = UnblockSourceService._();
 
   static const String _prefsKey = 'unblock.source.config';
-  static const String _prefsLianlanRevision = 'unblock.source.lianlanKeysRevision';
+  static const String _prefsLianlanRevision =
+      'unblock.source.lianlanKeysRevision';
 
   /// 聆澜密钥。设置页不展示、也不能改，启动时盖过存档里的旧密钥。
   static const List<String> builtInLianlanKeys = [
@@ -553,7 +554,7 @@ class UnblockSourceService {
         return null;
       }
       final resolved = _valueAtAnyPath(decoded, 'url|data.url');
-      if (resolved is String && resolved.isNotEmpty) return resolved;
+      if (resolved is String && _isPlayableUrl(resolved)) return resolved;
       return null;
     } on DioException catch (e) {
       debugPrint('[Unblock] ikun 请求失败：${e.message ?? e.type.name}');
@@ -701,9 +702,21 @@ class UnblockSourceService {
     }
 
     final resolved = _valueAtAnyPath(decoded, 'data.music|data.url|url');
-    if (resolved is String && resolved.isNotEmpty) return resolved;
-    debugPrint('[Unblock] 响应中没有播放地址');
+    if (resolved is String && _isPlayableUrl(resolved)) return resolved;
+    debugPrint('[Unblock] 响应中没有可播地址');
     return null;
+  }
+
+  /// 过滤空/占位地址：解灰源对取不到的歌常返回 CDN 根路径
+  /// （如 `https://aqqmusic.tc.qq.com/.`），非空但播不了。要求 path 带常见
+  /// 音频扩展名才算有效。
+  static bool _isPlayableUrl(String url) {
+    if (!url.startsWith('http://') && !url.startsWith('https://')) return false;
+    final path = Uri.tryParse(url)?.path ?? '';
+    return RegExp(
+      r'\.(mp3|m4a|flac|ape|wav|ogg|aac|mp4|mka|m4r)$',
+      caseSensitive: false,
+    ).hasMatch(path);
   }
 
   /// 日志里只露密钥末 5 位，够认是哪一把，又不把整把钥匙写进日志。
