@@ -320,30 +320,45 @@ class QQApiClient {
 
   /// 推荐歌单。不需要登录。
   Future<List<QQPlaylist>> recommendPlaylists({int limit = 12}) async {
+    // PlaylistSquare/GetRecommendFeed：匿名可用、真分页。旧模块
+    // music.srfDissInfo.RecommendPlaylist/GetRecommendPlaylist 实测返回空。
     final json = await _musicuCall({
-      'comm': {'ct': 24, 'cv': 0},
-      'req_1': {
-        'module': 'music.srfDissInfo.RecommendPlaylist',
-        'method': 'GetRecommendPlaylist',
-        'param': {'uin': 0, 'lastDissid': 0, 'songtype': 1, 'scene': 0},
+      'comm': {
+        'ct': 24,
+        'cv': 4747474,
+        'platform': 'yqq.json',
+        'uin': '0',
+        'format': 'json',
+      },
+      'req_0': {
+        'module': 'music.playlist.PlaylistSquare',
+        'method': 'GetRecommendFeed',
+        'param': {'From': 0, 'Size': limit},
       },
     });
-    final list =
-        _at(json, ['req_1', 'data', 'v_playlist']) as List? ?? const [];
+    final data = json['req_0'];
+    if (data is! Map) return const [];
+    final list = (data['data'] as Map?)?['List'] as List?;
     final result = <QQPlaylist>[];
-    for (final item in list.whereType<Map<String, dynamic>>()) {
-      final id = (item['tid'] as int?) ?? (item['id'] as int?);
-      if (id == null) continue;
+    for (final item in list?.whereType<Map>() ?? const <Map>[]) {
+      final b = (item['Playlist'] as Map?)?['basic'] as Map?;
+      final tid = _asInt(b?['tid']);
+      final title = (b?['title'] ?? '').toString();
+      if (tid == null || title.isEmpty) continue;
+      final cover = b?['cover'] as Map?;
       result.add(
         QQPlaylist(
-          id: id,
-          name: item['title'] as String? ?? '',
-          coverUrl: _normalizeImage(item['cover'] ?? item['pic_url']),
-          trackCount: (item['songnum'] as int?) ?? 0,
+          id: tid,
+          name: title,
+          coverUrl: _normalizeImage(
+            cover?['medium_url'] ?? cover?['small_url'] ?? cover?['big_url'],
+          ),
+          trackCount: _asInt(b?['song_cnt']) ?? 0,
         ),
       );
       if (result.length >= limit) break;
     }
+    debugPrint('[QQ] 推荐歌单 ${result.length} 张');
     return result;
   }
 

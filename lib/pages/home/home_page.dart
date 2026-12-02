@@ -941,12 +941,6 @@ class _HomePageState extends State<HomePage>
       final source = QQSource.instance;
       return [
         HomeShortcutItem(
-          icon: Icons.wb_sunny_rounded,
-          label: '每日推荐',
-          accent: const Color(0xFFF97316),
-          onTap: () => _openSourceSongList('每日推荐', source.dailyRecommend),
-        ),
-        HomeShortcutItem(
           icon: Icons.leaderboard_rounded,
           label: '排行榜',
           accent: const Color(0xFFEC4899),
