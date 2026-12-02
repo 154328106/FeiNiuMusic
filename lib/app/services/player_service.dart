@@ -232,6 +232,12 @@ class PlayerService with WidgetsBindingObserver {
   /// 切到随机之前的队列顺序。退出随机时按它把「当前这首后面」的歌排回去。
   List<String>? _orderBeforeShuffle;
 
+  /// 随机模式下「这一轮已经播过」的歌 id。
+  ///
+  /// 随机播放的实现是「播完当前这首，从队列里随机挑一首还没播过的」，
+  /// 不是把队列打乱后顺序播。用这个集合保证一轮内不重复；一轮播完再清空重来。
+  final Set<String> _shufflePlayed = {};
+
   /// 逻辑队列被打乱或还原后，引擎里装的还是旧顺序。为真时下一首才能
   /// 直接 seekToNext；为假时必须按逻辑索引重新加载，否则还是顺序播放。
   bool _engineOrderMatchesQueue = true;
@@ -653,20 +659,13 @@ class PlayerService with WidgetsBindingObserver {
     final list = queue.value;
     final idx = currentIndex.value;
     if (idx < 0 || list.isEmpty) return;
+    // 随机：播完当前这首，从队列里随机挑一首还没播过的接着放。
+    if (playbackMode.value == PlaybackMode.shuffle) {
+      await _advanceShuffleRandom();
+      return;
+    }
     if (idx >= list.length - 1) {
-      // 逻辑队尾：漫游补链；loop 回卷到逻辑队首（可能跨引擎）。
-      if (playbackMode.value == PlaybackMode.shuffle) {
-        if (_roamStartPending) {
-          _roamStartPending = false;
-          await _startRoamFromPending();
-          return;
-        }
-        await _autoExtendQueue();
-        if (queue.value.length > list.length) {
-          await _advanceToLogicalIndex(idx + 1, resumePlayback: true);
-        }
-        return;
-      }
+      // 逻辑队尾：loop 回卷到逻辑队首（可能跨引擎）。
       if (playbackMode.value == PlaybackMode.loop) {
         await _activateLogicalIndex(0);
         try {
@@ -677,6 +676,54 @@ class PlayerService with WidgetsBindingObserver {
     }
     await _advanceToLogicalIndex(idx + 1, resumePlayback: true);
   }
+
+  /// 随机播放：从队列里挑一首「这一轮还没播过」的歌播。
+  ///
+  /// 和「打乱队列后顺序播」不同——用户要的是每首播完随机跳一首。队列保持
+  /// 原顺序（列表页看到的就是原始歌单），只是播放顺序随机。
+  /// 一轮播完（所有歌都播过）再清空重来，避免立刻重复当前这首。
+  Future<void> _advanceShuffleRandom({bool? resumePlayback}) async {
+    final list = queue.value;
+    if (list.isEmpty) return;
+    final curId = currentSong.value?.id;
+    if (curId != null) _shufflePlayed.add(curId);
+    final candidates = _unplayedShuffleIndices(list);
+    if (candidates.isEmpty) {
+      // 一轮播完：先试着补链（漫游/Extender 追加新歌），再挑。
+      await _autoExtendQueue();
+      final after = queue.value;
+      final fresh = _unplayedShuffleIndices(after);
+      if (fresh.isNotEmpty) {
+        candidates.addAll(fresh);
+      } else {
+        // 没有新歌可补：清空本轮记录重来（排除当前这首，避免立刻重复）。
+        _shufflePlayed.clear();
+        if (curId != null) _shufflePlayed.add(curId);
+        for (var i = 0; i < after.length; i++) {
+          if (after[i].id != curId) candidates.add(i);
+        }
+        if (candidates.isEmpty) return;
+      }
+    }
+    final pick = candidates[Random().nextInt(candidates.length)];
+    _debugLog(
+      'shuffleRandom 播完${currentSong.value?.title ?? ''} → 随机选 '
+      '${list.length <= pick ? '?' : list[pick].title}（$pick），'
+      '本轮已播 ${_shufflePlayed.length}/${list.length}',
+    );
+    final shouldResume = resumePlayback ?? isPlaying.value;
+    await _activateLogicalIndex(pick);
+    if (shouldResume) {
+      try {
+        await _startPlayback();
+      } catch (_) {}
+    }
+  }
+
+  List<int> _unplayedShuffleIndices(List<SongEntity> list) => [
+    for (var i = 0; i < list.length; i++)
+      if (!_shufflePlayed.contains(list[i].id)) i,
+  ];
 
   /// 前进到逻辑索引 [logicalIndex]：同 run 内无缝 next；跨 run 切换引擎。
   Future<void> _advanceToLogicalIndex(
@@ -2265,23 +2312,15 @@ class PlayerService with WidgetsBindingObserver {
     final list = queue.value;
     final idx = currentIndex.value;
     if (list.isEmpty || idx < 0) return;
-    // 漫游/随机模式：切到队尾时若未预填，先追加一首再前进。
+    // 随机：手动「下一首」同样随机挑一首没播过的，不是队列顺序下一首。
     if (playbackMode.value == PlaybackMode.shuffle) {
-      // 刚切到随机、待启动漫游：手动切下一曲也应创建漫游新队列。
       if (_roamStartPending) {
         _roamStartPending = false;
         await _startRoamFromPending();
         return;
       }
-      // 队尾无下一首：先拉取追加。等待追加完成（含在途请求）再前进，
-      // 避免 run 无源可切时 next 停在队尾。
-      if (idx >= list.length - 1) {
-        await _extendRoamQueue();
-        final afterList = queue.value;
-        if (idx >= afterList.length - 1) {
-          return; // 追加失败（网络异常）且仍无可播下一首：停留队尾
-        }
-      }
+      await _advanceShuffleRandom(resumePlayback: isPlaying.value);
+      return;
     }
     final targetIdx = idx + 1;
     if (targetIdx >= queue.value.length) {
@@ -2886,9 +2925,15 @@ class PlayerService with WidgetsBindingObserver {
     try {
       _roamStartPending = false;
       if (mode == PlaybackMode.shuffle && previous != PlaybackMode.shuffle) {
-        await _shuffleQueueAfterCurrent();
+        // 随机 = 播完当前这首再从队列随机挑一首（不打乱队列）。
+        // 记下当前这首，本轮不再重复。
+        _shufflePlayed
+          ..clear()
+          ..addAll([if (currentSong.value != null) currentSong.value!.id]);
+        _debugLog('进入随机：起始歌=${currentSong.value?.title ?? '无'}');
       } else if (mode != PlaybackMode.shuffle &&
           previous == PlaybackMode.shuffle) {
+        _shufflePlayed.clear();
         await _restoreQueueOrder();
       }
       await _applyPlaybackMode(mode);
@@ -2897,47 +2942,9 @@ class PlayerService with WidgetsBindingObserver {
     }
   }
 
-  /// 随机：当前这首不动，把它后面的歌打乱。不重载正在播的这一首
-  /// （重载会把进度先打回 0 再跳回去）。引擎里排在后面的旧顺序摘掉，
-  /// 下一首按打乱后的逻辑队列重新加载。
-  Future<void> _shuffleQueueAfterCurrent() async {
-    final songs = List<SongEntity>.from(queue.value);
-    final cur = currentIndex.value;
-    if (songs.length < 2 || cur < 0 || cur >= songs.length - 1) {
-      _debugLog('shuffleAfterCurrent SKIP len=${songs.length} cur=$cur');
-      return;
-    }
-    final before = [for (final song in songs) song.id];
-    final tail = songs.sublist(cur + 1);
-    final perm = List<int>.generate(tail.length, (i) => i)..shuffle(Random());
-    if (perm.length >= 2 && _isIdentityPerm(perm)) {
-      final first = perm[0];
-      perm[0] = perm[1];
-      perm[1] = first;
-    }
-    if (_isIdentityPerm(perm)) {
-      _debugLog('shuffleAfterCurrent SKIP: 尾部仅 1 首或恰巧同序');
-      return;
-    }
-    _orderBeforeShuffle ??= before;
-    final beforeTail = [
-      for (var i = cur; i < songs.length && i < cur + 4; i++) songs[i].title,
-    ];
-    _applyQueuePerm(songs, cur + 1, perm);
-    queue.value = songs;
-    _engineOrderMatchesQueue = false;
-    final afterTail = [
-      for (var i = cur; i < queue.value.length && i < cur + 4; i++)
-        queue.value[i].title,
-    ];
-    _debugLog(
-      'shuffleAfterCurrent cur=$cur 打乱前[$cur..]=${beforeTail.join(' | ')} '
-      '打乱后[$cur..]=${afterTail.join(' | ')}',
-    );
-    await _dropEngineItemsAfterCurrent();
-  }
-
   /// 退出随机：按进入随机前的顺序把队列排回去，当前这首继续播。
+  /// 新逻辑进入随机不打乱队列，这里只在旧状态（_orderBeforeShuffle 有值）时
+  /// 做一次还原。
   Future<void> _restoreQueueOrder() async {
     final saved = _orderBeforeShuffle;
     _orderBeforeShuffle = null;
@@ -2966,37 +2973,6 @@ class PlayerService with WidgetsBindingObserver {
     }
     _engineOrderMatchesQueue = false;
     await _dropEngineItemsAfterCurrent();
-  }
-
-  bool _isIdentityPerm(List<int> perm) {
-    for (var i = 0; i < perm.length; i++) {
-      if (perm[i] != i) return false;
-    }
-    return true;
-  }
-
-  void _applyQueuePerm(List<SongEntity> songs, int start, List<int> perm) {
-    final slice = [for (final i in perm) songs[start + i]];
-    final kinds = List<EngineKind>.from(_engineKinds);
-    final flags = List<bool>.from(_engineTranscodeFlags);
-    final kindSlice = <EngineKind>[];
-    final flagSlice = <bool>[];
-    for (final i in perm) {
-      final at = start + i;
-      if (at < kinds.length) kindSlice.add(kinds[at]);
-      if (at < flags.length) flagSlice.add(flags[at]);
-    }
-    for (var i = 0; i < slice.length; i++) {
-      songs[start + i] = slice[i];
-      if (start + i < kinds.length && i < kindSlice.length) {
-        kinds[start + i] = kindSlice[i];
-      }
-      if (start + i < flags.length && i < flagSlice.length) {
-        flags[start + i] = flagSlice[i];
-      }
-    }
-    _engineKinds = kinds;
-    _engineTranscodeFlags = flags;
   }
 
   void _reorderKindsTo(List<SongEntity> oldSongs, List<SongEntity> songs) {
