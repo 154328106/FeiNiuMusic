@@ -593,11 +593,22 @@ class PlayerService with WidgetsBindingObserver {
         final curLocal = currentIndex.value - _activeRunStart;
         if (idx == curLocal + 1) {
           final want = currentIndex.value + 1;
-          if (want >= 0 && want < queue.value.length) {
+          // 随机模式：下一首由 _advanceShuffleRandom 决定，不能按 run 内顺序 +1。
+          if (playbackMode.value != PlaybackMode.shuffle &&
+              want >= 0 &&
+              want < queue.value.length) {
             unawaited(_activateLogicalIndex(want));
           }
         }
         return;
+      }
+      // 随机模式：引擎 run 内自动前进到「列表下一首」时忽略（mpv/just_audio
+      // 多首 run 播完会自动 index+1）。否则第一首随机后，第二首播完又变顺序。
+      if (playbackMode.value == PlaybackMode.shuffle) {
+        final cur = currentIndex.value;
+        if (logicalIdx == cur + 1 && _pendingLoadLogicalIndex != logicalIdx) {
+          return;
+        }
       }
       _activateSong(logicalIdx);
       final list = queue.value;
@@ -1053,7 +1064,8 @@ class PlayerService with WidgetsBindingObserver {
       // 失败则跳过该歌（skip），不把播放器卡死在不可播的源上。
       rethrow;
     }
-    _engineOrderMatchesQueue = true;
+    // 随机播放时逻辑顺序与引擎 run 内物理顺序不一致（会跳 index 播）。
+    _engineOrderMatchesQueue = playbackMode.value != PlaybackMode.shuffle;
     _pendingLoadLogicalIndex = null;
     // loadQueue 返回后校准：以引擎实际 currentIndex 为准。
     //
@@ -2926,7 +2938,8 @@ class PlayerService with WidgetsBindingObserver {
       _roamStartPending = false;
       if (mode == PlaybackMode.shuffle && previous != PlaybackMode.shuffle) {
         // 随机 = 播完当前这首再从队列随机挑一首（不打乱队列）。
-        // 记下当前这首，本轮不再重复。
+        // 记下当前这首，本轮不再重复。播放顺序与物理 run 顺序不一致。
+        _engineOrderMatchesQueue = false;
         _shufflePlayed
           ..clear()
           ..addAll([if (currentSong.value != null) currentSong.value!.id]);
