@@ -672,7 +672,7 @@ class PlayerService with WidgetsBindingObserver {
     if (idx < 0 || list.isEmpty) return;
     // 随机：播完当前这首，从队列里随机挑一首还没播过的接着放。
     if (playbackMode.value == PlaybackMode.shuffle) {
-      await _advanceShuffleRandom();
+      await _advanceShuffleRandom(resumePlayback: true);
       return;
     }
     if (idx >= list.length - 1) {
@@ -735,6 +735,22 @@ class PlayerService with WidgetsBindingObserver {
     for (var i = 0; i < list.length; i++)
       if (!_shufflePlayed.contains(list[i].id)) i,
   ];
+
+  /// 进入随机模式时把正在播的多首 run 收成单首，保证曲末触发 completed。
+  Future<void> _shrinkActiveRunForShuffle() async {
+    if (playbackMode.value != PlaybackMode.shuffle) return;
+    if (isCasting.value) return;
+    final idx = currentIndex.value;
+    if (idx < 0 || queue.value.isEmpty) return;
+    if (_activeEngine.sequenceLength <= 1) return;
+    final wasPlaying = isPlaying.value;
+    try {
+      await _activateLogicalIndex(idx);
+      if (wasPlaying) await _startPlayback();
+    } catch (e) {
+      if (kDebugMode) debugPrint('shrinkActiveRunForShuffle: $e');
+    }
+  }
 
   /// 前进到逻辑索引 [logicalIndex]：同 run 内无缝 next；跨 run 切换引擎。
   Future<void> _advanceToLogicalIndex(
@@ -854,6 +870,17 @@ class PlayerService with WidgetsBindingObserver {
     final k = kinds ?? _engineKinds;
     final tc = transcodeFlags ?? _engineTranscodeFlags;
     final kind = k[logicalIndex];
+    // 随机模式：每首单独成 run。media_kit 只有物理列表最后一首才上报
+    // completed；多首 run 里中间曲结束后我们又会挡住 index+1，第二首就会
+    // 卡在当前曲上。单首 run 则每次播完都能走 _advanceShuffleRandom。
+    if (playbackMode.value == PlaybackMode.shuffle) {
+      return (
+        start: logicalIndex,
+        end: logicalIndex,
+        localIndex: 0,
+        kind: kind,
+      );
+    }
     // 转码歌曲独立成单例 run（size 1）：just_audio 一次 setAudioSources 会
     // 预载整 run，若把多首转码歌并入同 run，会并行打爆转码会话。单例保证
     // 每次激活只对当前这一首转码，且相邻同引擎歌不并入。
@@ -2944,6 +2971,8 @@ class PlayerService with WidgetsBindingObserver {
           ..clear()
           ..addAll([if (currentSong.value != null) currentSong.value!.id]);
         _debugLog('进入随机：起始歌=${currentSong.value?.title ?? '无'}');
+        // 若当前引擎 run 里还剩多首，缩成单首，否则曲末不认 completed。
+        unawaited(_shrinkActiveRunForShuffle());
       } else if (mode != PlaybackMode.shuffle &&
           previous == PlaybackMode.shuffle) {
         _shufflePlayed.clear();
