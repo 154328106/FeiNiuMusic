@@ -807,6 +807,12 @@ class _HomePageState extends State<HomePage>
     }
   }
 
+  /// 大播放条雷达按钮长按：上一曲（换一首在封面点按 / 右上角刷新）。
+  void _heroPlayLongPressed() {
+    if (!_heroShowsNowPlaying) return;
+    unawaited(_player.previous());
+  }
+
   void _startHeroLinger() {
     _heroLingerTimer?.cancel();
     _heroLingerUntil = DateTime.now().add(_heroLingerAfterPause);
@@ -1546,6 +1552,7 @@ class _HomePageState extends State<HomePage>
                           isCurrentTrack: _heroIsCurrentTrack,
                           onRefresh: _refreshRoam,
                           onArtworkTap: _heroArtworkTapped,
+                          onPrevious: _heroPlayLongPressed,
                         ),
                       ),
                     ),

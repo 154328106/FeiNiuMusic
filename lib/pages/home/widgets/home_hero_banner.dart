@@ -58,6 +58,9 @@ class HomeHeroBanner extends StatelessWidget {
   /// hero 现在展示的是当前播放还是漫游推荐。
   final VoidCallback? onArtworkTap;
 
+  /// 播放按钮长按：正在播时为「上一曲」。换一首走封面点按 / 右上角刷新。
+  final VoidCallback? onPrevious;
+
   /// 自定义宽高比（宽/高）。默认按设备自适应：
   /// TV/平板 12:5、手机 16:9。调用方（如大屏首页布局）可传更扁的值
   /// 让 Banner 变矮变长方形，避免占满整屏。
@@ -76,6 +79,7 @@ class HomeHeroBanner extends StatelessWidget {
     this.label = '漫游 · 随心听',
     this.onRefresh,
     this.onArtworkTap,
+    this.onPrevious,
     this.aspectRatio,
     this.height,
   });
@@ -263,6 +267,7 @@ class HomeHeroBanner extends StatelessWidget {
       onPlay: onPlay,
       onRefresh: onRefresh,
       onArtworkTap: onArtworkTap,
+      onPrevious: onPrevious,
       isPlaying: isPlaying,
       isCurrentTrack: isCurrentTrack,
     );
@@ -281,12 +286,14 @@ class _CompactHeroCard extends StatefulWidget {
     required this.isPlaying,
     required this.isCurrentTrack,
     this.onArtworkTap,
+    this.onPrevious,
   });
 
   final SongEntity? song;
   final VoidCallback onPlay;
   final VoidCallback? onRefresh;
   final VoidCallback? onArtworkTap;
+  final VoidCallback? onPrevious;
   final bool isPlaying;
   final bool isCurrentTrack;
 
@@ -541,16 +548,8 @@ class _CompactHeroCardState extends State<_CompactHeroCard>
                     ),
                   ),
                   const SizedBox(width: 8),
-                  // 点击 = 播放/暂停，长按 = 换一首。
-                  //
-                  //
-                  // 原来传的是 onRefresh，而 RadarPlayButton 在「正在播 + 有
-                  // onRefresh」时点击走的是换一首 —— 所以播放中怎么点都暂停
-                  // 不了，那是它的设计而不是 bug。这里改成不传 onRefresh：
-                  // 点击一律交给 onPlay（首页那边是 _togglePlayRoam，本来就
-                  // 会判断「点的是当前播放那首就暂停」），换一首挪到长按。
-                  // 按钮 48，环 56 —— 留 4px 间距，环不会贴在按钮边上。
-                  // 环用 IgnorePointer，点击照常穿到按钮上。
+                  // 点击 = 播放/暂停；长按 = 上一曲（下一曲点封面）。
+                  // 不传 onRefresh，避免 RadarPlayButton 在播时点击变成换一首。
                   SizedBox(
                     width: 56,
                     height: 56,
@@ -561,7 +560,8 @@ class _CompactHeroCardState extends State<_CompactHeroCard>
                         RadarPlayButton(
                           isPlaying: widget.isPlaying,
                           onPlay: widget.onPlay,
-                          onLongPress: widget.onRefresh,
+                          onLongPress: widget.onPrevious,
+                          semanticsLabel: widget.isPlaying ? '暂停' : '播放',
                         ),
                       ],
                     ),

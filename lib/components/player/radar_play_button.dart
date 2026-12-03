@@ -27,7 +27,7 @@ class RadarPlayButton extends StatefulWidget {
   /// 给了它就变成「正在播时点击 = 换一首」，漫游卡用的就是这个语义。
   final VoidCallback? onRefresh;
 
-  /// 长按动作。首页那张漫游卡用它放「换一首」—— 点击要留给播放/暂停。
+  /// 长按动作（如首页大播放条「上一曲」）。点击留给播放/暂停。
   final VoidCallback? onLongPress;
 
   final double size;
