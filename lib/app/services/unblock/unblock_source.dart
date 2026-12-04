@@ -183,6 +183,32 @@ class UnblockSourceService {
     return config.value.quality;
   }
 
+  /// 聆澜接口实际支持的档位（其余会 HTTP 500）。
+  static const Set<String> _lianlanSupportedQualities = {'320k', 'flac'};
+
+  /// 把解灰/蜂窝降级等得到的音质收敛到聆澜支持的档位。
+  @visibleForTesting
+  static String lianlanQuality(String quality) {
+    final q = quality.trim().toLowerCase();
+    if (_lianlanSupportedQualities.contains(q)) return q;
+    switch (q) {
+      case '128k':
+      case '192k':
+      case 'standard':
+      case 'hq':
+        return '320k';
+      case 'flac24bit':
+      case 'hires':
+      case 'atmos':
+      case 'atmos_plus':
+      case 'master':
+      case 'lossless':
+        return 'flac';
+      default:
+        return '320k';
+    }
+  }
+
   void _watchConnectivity() {
     if (_connectivitySub != null) return;
     void apply(List<ConnectivityResult> results) {
@@ -656,10 +682,11 @@ class UnblockSourceService {
     required String songId,
     required String apiKey,
   }) async {
+    final lianlanQ = lianlanQuality(effectiveQuality);
     final url = UnblockSourceConfig.lianlanEndpoint
         .replaceAll('{source}', platform)
         .replaceAll('{id}', songId)
-        .replaceAll('{quality}', effectiveQuality);
+        .replaceAll('{quality}', lianlanQ);
 
     final Response<String> response;
     try {
