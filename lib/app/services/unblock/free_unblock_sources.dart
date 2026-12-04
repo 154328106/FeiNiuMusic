@@ -283,7 +283,7 @@ class FreeUnblockSources {
     // 海棠按 rid 换地址，level=lossless 时给完整 FLAC。
     final viaHaitangw = await _kuwoViaHaitangw(match.rid, quality);
     if (viaHaitangw != null &&
-        await _looksLikeRealAudio(viaHaitangw, durationMs)) {
+        await isAdequateAudioUrl(viaHaitangw, durationMs: durationMs)) {
       return viaHaitangw;
     }
     return null;
@@ -340,7 +340,11 @@ class FreeUnblockSources {
   ///
   /// 用体积反推时长：按 128kbps 算，每秒约 16000 字节。比应有时长的一半还
   /// 短就判定是提示音。时长未知时退一步用绝对下限（300KB ≈ 19 秒）。
-  static Future<bool> _looksLikeRealAudio(String url, int durationMs) async {
+  /// 用 HEAD Content-Length 判断是不是「真歌」而非几十 KB 的提示音/试听片段。
+  static Future<bool> isAdequateAudioUrl(
+    String url, {
+    int durationMs = 0,
+  }) async {
     try {
       final res = await _dio.head<void>(url);
       final raw = res.headers.value('content-length');

@@ -411,7 +411,8 @@ class UnblockSourceService {
       hostCovers: hostCovers,
     );
 
-    Future<String?> tryLianlan() => _requestLianlan(cfg, platform, songId);
+    Future<String?> tryLianlan() =>
+        _requestLianlan(cfg, platform, songId, durationMs: durationMs);
 
     Future<String?> tryIkun() =>
         _ikunOnce(platform, songId, effectiveQuality, cfg.ikunKey);
@@ -522,8 +523,39 @@ class UnblockSourceService {
     return completer.future;
   }
 
+  /// 聆澜下游（如 flac.hi.cn）每次实时向酷我取址，约 20% 会回落到 ~70KB
+  /// 提示音 mp3；同参数重试往往能拿到真 FLAC。探测到过小则立刻重试。
+  static const int _lianlanSmallUrlRetries = 5;
+
   /// 聆澜（X-API-Key 协议）取址：从上次命中的密钥开始轮。
   Future<String?> _requestLianlan(
+    UnblockSourceConfig cfg,
+    String platform,
+    String songId, {
+    int durationMs = 0,
+  }) async {
+    for (var attempt = 1; attempt <= _lianlanSmallUrlRetries; attempt++) {
+      final url = await _requestLianlanOnce(cfg, platform, songId);
+      if (url == null) return null;
+      if (await validateResolvedUrl(url, durationMs: durationMs)) {
+        if (attempt > 1) {
+          debugPrint(
+            '[Unblock] 聆澜第 $attempt 次重试拿到正常直链 $platform/$songId',
+          );
+        } else {
+          debugPrint('[Unblock] 聆澜命中 $platform/$songId');
+        }
+        return url;
+      }
+      debugPrint(
+        '[Unblock] 聆澜第 $attempt 次直链过小（提示音/片段），'
+        '${attempt < _lianlanSmallUrlRetries ? "重试…" : "放弃"}',
+      );
+    }
+    return null;
+  }
+
+  Future<String?> _requestLianlanOnce(
     UnblockSourceConfig cfg,
     String platform,
     String songId,
@@ -538,12 +570,26 @@ class UnblockSourceService {
       );
       if (url != null) {
         await _rememberKey(index);
-        debugPrint('[Unblock] 聆澜命中 $platform/$songId');
         return url;
       }
     }
     debugPrint('[Unblock] ${keys.length} 个密钥全部未命中：$platform/$songId');
     return null;
+  }
+
+  /// Range 探测 +（可选）时长下限：拦截酷我间歇性返回的几十 KB 提示音。
+  @visibleForTesting
+  static Future<bool> validateResolvedUrl(
+    String url, {
+    int durationMs = 0,
+  }) async {
+    final probe = await LxSourceManager.probeAudio(url);
+    if (probe.size > 0) return probe.ok;
+    if (probe.format != null) {
+      return FreeUnblockSources.isAdequateAudioUrl(url, durationMs: durationMs);
+    }
+    debugPrint('[Unblock] 直链不是音频：${probe.detail}');
+    return false;
   }
 
   /// ikun（聚合音源-A / c.wwwweb.top）取址。
