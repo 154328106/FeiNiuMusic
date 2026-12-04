@@ -1357,6 +1357,17 @@ class PlayerService with WidgetsBindingObserver {
     }
   }
 
+  /// 立刻放弃上一队列的后台填充 / 续接。
+  ///
+  /// 切源点歌前调用：后台填充（整单逐首取址）走的是旧队列代次，`playQueue`
+  /// 要等前台这首解析完才递增代次，期间旧源的批量取址仍在跑，和新点这首
+  /// 抢同一条取址管道/网络连接，表现就是「切到别的源点歌，播放跟不上」。
+  /// 先递增代次让那个后台循环在下一次检查时退出，并清掉续接器。
+  void cancelBackgroundFill() {
+    queueExtender = null;
+    _queueGeneration++;
+  }
+
   Future<void> playQueue(
     List<SongEntity> songs,
     int startIndex, {

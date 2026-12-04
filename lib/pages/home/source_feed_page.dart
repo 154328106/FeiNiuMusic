@@ -138,6 +138,9 @@ class _SourceFeedPageState extends State<SourceFeedPage> {
   /// 起播。网易云队列先筛掉取不到地址的歌，否则会卡在第一首不动。
   Future<void> _play(int index) async {
     if (_preparing) return; // 准备中再点没有意义，反而各发一轮请求
+    // 先放弃上一队列（可能是别的源）的后台填充：否则它的批量取址还占着
+    // 取址管道，和下面这首前台解析抢网络，切源点歌就会「跟不上」。
+    _player.cancelBackgroundFill();
     if (_source.id == 'feiniu') {
       // 飞牛是自己的 NAS，地址是确定的，不需要预解析。
       await _player.playQueue(_songs, index);
