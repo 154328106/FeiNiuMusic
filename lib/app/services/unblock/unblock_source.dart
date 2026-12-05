@@ -397,7 +397,13 @@ class UnblockSourceService {
     final rateLimited =
         _rateLimitedUntil != null &&
         DateTime.now().isBefore(_rateLimitedUntil!);
+
+    /// 聆澜是付费但**额度有限**（单日 1000 次，内置两把密钥轮着用），所以它
+    /// 不参与竞速、也不参与歌单预筛，只在别的源全都拿不到时兜底一次。
     final paidAvailable = cfg.enabled && !rateLimited;
+
+    /// ikun 是卡密制、额度宽松，不受聆澜的限流冷却影响。
+    final ikunAvailable = cfg.enabled && cfg.ikunKey.isNotEmpty;
     final gdNeteaseId = platform == 'wy' && freeFallbackActive
         ? int.tryParse(songId)
         : null;
@@ -429,12 +435,7 @@ class UnblockSourceService {
       final candidates = <(String, Future<String?>)>[];
       if (lxEnabled) candidates.add(('脚本', guardNull(() => tryLx(false))));
       if (gdNeteaseId != null) candidates.add(('GD', guardNull(tryGd)));
-      if (cfg.apiKeys.isNotEmpty && paidAvailable) {
-        candidates.add(('聆澜', guardNull(tryLianlan)));
-      }
-      if (cfg.ikunKey.isNotEmpty && paidAvailable) {
-        candidates.add(('爱酷', guardNull(tryIkun)));
-      }
+      if (ikunAvailable) candidates.add(('爱酷', guardNull(tryIkun)));
       final (url, label) = await firstLabeled(candidates);
       _lastSourceLabel = label.isEmpty ? null : label;
       if (url != null) {
@@ -449,14 +450,7 @@ class UnblockSourceService {
           return lxUrl;
         }
       }
-      if (cfg.apiKeys.isNotEmpty && paidAvailable) {
-        final lianlan = await tryLianlan();
-        if (lianlan != null) {
-          _lastSourceLabel = '聆澜';
-          return lianlan;
-        }
-      }
-      if (cfg.ikunKey.isNotEmpty && paidAvailable) {
+      if (ikunAvailable) {
         final ikun = await tryIkun();
         if (ikun != null) {
           _lastSourceLabel = '爱酷';
@@ -474,8 +468,22 @@ class UnblockSourceService {
       name: name,
       singer: singer,
     );
-    if (kwUrl != null) _lastSourceLabel = '免费源';
-    return kwUrl;
+    if (kwUrl != null) {
+      _lastSourceLabel = '免费源';
+      return kwUrl;
+    }
+
+    // 聆澜兜底：前面（脚本 / GD / ikun / 免费源）全都没拿到才走这一跳。
+    // 歌单预筛不算 —— 一张 54 首的歌单会把它一天的 1000 次额度烧掉。
+    if (!background && paidAvailable && cfg.apiKeys.isNotEmpty) {
+      debugPrint('[Unblock] 其余音源都没结果，走聆澜兜底 $platform/$songId');
+      final lianlan = await tryLianlan();
+      if (lianlan != null) {
+        _lastSourceLabel = '聆澜';
+        return lianlan;
+      }
+    }
+    return null;
   }
 
   /// 跑一个可能抛异常的取址，异常一律折成 null，不拖垮竞速池。
