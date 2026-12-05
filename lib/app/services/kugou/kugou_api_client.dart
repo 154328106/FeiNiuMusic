@@ -627,79 +627,142 @@ class KugouApiClient {
   ///
   /// 手机站 `plist/index` 一页 30 个，推荐广场一共 600。这里按 [limit] 翻页。
   /// JSON 拿不到再抓官网 HTML。
-  Future<List<KugouPlaylist>> plazaPlaylists({int limit = 30}) async {
+  ///
+  /// [already] / [startPage] 用来接着上次已经拿到的页继续翻，不必从第 1 页重打。
+  /// [onUpdate] 每多一页回调一次（含 [already]），调用方可以先把首屏画出来。
+  /// 返回的 `complete` 为 false 表示中间某页失败，列表还能再续。
+  Future<({List<KugouPlaylist> items, bool complete})> plazaPlaylists({
+    int limit = 30,
+    int startPage = 1,
+    List<KugouPlaylist> already = const [],
+    void Function(List<KugouPlaylist> soFar)? onUpdate,
+  }) async {
     try {
-      final fromJson = await _plazaFromJson(limit);
-      if (fromJson.isNotEmpty) return fromJson;
+      final fromJson = await _plazaFromJson(
+        limit,
+        startPage: startPage,
+        already: already,
+        onUpdate: onUpdate,
+      );
+      if (fromJson.items.isNotEmpty) return fromJson;
     } on KugouApiException catch (e) {
       debugPrint('[Kugou] 歌单 JSON 失败，回落网页：${e.message}');
     }
-    return _plazaFromHtml(limit);
+    if (already.isNotEmpty) {
+      return (items: already, complete: false);
+    }
+    final html = await _plazaFromHtml(limit);
+    if (html.isNotEmpty) onUpdate?.call(html);
+    return (items: html, complete: html.isNotEmpty);
   }
 
-  Future<List<KugouPlaylist>> _plazaFromJson(int limit) async {
-    final result = <KugouPlaylist>[];
-    final seen = <int>{};
-    // 首次进歌单页 limit=600 要串行翻 20 页（20 次 HTTP 往返），白屏转圈几秒。
-    // 分批并发：一批同时打几页，按页号顺序合并，热度排序不变，首屏快得多。
+  /// 一页广场。`info == null` 表示这次请求失败，空列表表示翻到头了。
+  ///
+  /// 失败不能伪装成空列表：调用方会把空列表当成「后面没有了」停掉，
+  /// 并发时只要某一页超时，整张广场就被截断。
+  Future<(int, List<dynamic>?)> _loadPlazaPage(int page) async {
+    try {
+      final json = await _getJson(
+        'https://m.kugou.com/plist/index?json=true&page=$page',
+      );
+      final info =
+          (_at(json, ['plist', 'list', 'info']) as List?) ?? const <dynamic>[];
+      return (page, info);
+    } catch (e) {
+      debugPrint('[Kugou] 歌单广场第 $page 页失败：$e');
+      return (page, null);
+    }
+  }
+
+  int _appendPlazaPage(
+    List<KugouPlaylist> out,
+    Set<int> seen,
+    List<dynamic> info,
+    int limit,
+  ) {
+    var added = 0;
+    for (final item in info.whereType<Map<String, dynamic>>()) {
+      final id = item['specialid'] as num?;
+      final name = item['specialname']?.toString() ?? '';
+      if (id == null || name.isEmpty || !seen.add(id.toInt())) continue;
+      var cover = item['imgurl']?.toString();
+      if (cover != null) cover = cover.replaceAll('{size}', '400');
+      final tracks = item['songcount'];
+      out.add(
+        KugouPlaylist(
+          id: id.toInt(),
+          name: name,
+          coverUrl: (cover == null || cover.isEmpty) ? null : cover,
+          trackCount: tracks is num ? tracks.toInt() : 0,
+        ),
+      );
+      added++;
+      if (out.length >= limit) break;
+    }
+    return added;
+  }
+
+  Future<({List<KugouPlaylist> items, bool complete})> _plazaFromJson(
+    int limit, {
+    int startPage = 1,
+    List<KugouPlaylist> already = const [],
+    void Function(List<KugouPlaylist> soFar)? onUpdate,
+  }) async {
+    final result = <KugouPlaylist>[...already];
+    final seen = <int>{for (final p in result) p.id};
+    // 一页大约 180KB（里面嵌了每张歌单的歌曲摘要）。一次并发 5 页时，
+    // 首屏要等这一批里最慢的那页，20 页全部到齐界面才停转圈；
+    // 用户中途退出，已下到的页也没留下，再进来又从第 1 页重打。
+    // 第 1 页单独拉，拿到就回调；后面每次 2 页，失败重试一次，
+    // 仍失败就停在已有的结果上，不当成「广场到头了」。
     const pageSize = 30;
-    const batch = 5;
-    var page = 1;
-    var stop = false;
-    while (!stop && result.length < limit && page <= 20) {
-      final end = page + batch;
-      final futures = <Future<(int, List<dynamic>)>>[
-        for (var p = page; p < end && p <= 20; p++)
-          _getJson('https://m.kugou.com/plist/index?json=true&page=$p')
-              .then(
-                (json) => (
-                  p,
-                  (_at(json, ['plist', 'list', 'info']) as List?) ??
-                      const <dynamic>[],
-                ),
-              )
-              // 单页失败（限流/超时）别拖垮整批：返回空列表，循环里遇到空就 break，
-              // 已成功的页照样保留，避免并发翻页比串行更容易整批回落网页。
-              .catchError((_) => (p, const <dynamic>[])),
-      ];
-      final pages = await Future.wait(futures);
-      pages.sort((a, b) => a.$1.compareTo(b.$1));
-      for (final (_, info) in pages) {
-        if (info.isEmpty) {
-          stop = true;
+    var page = startPage < 1 ? 1 : startPage;
+    var first = result.isEmpty;
+    // complete 只表示广场翻到头了。调用方只要 30 个时停下来，
+    // 不能记成「已经全了」，否则歌单页会永远停在第一页。
+    var complete = false;
+    var failed = false;
+    while (result.length < limit && page <= 20) {
+      final width = first ? 1 : 2;
+      first = false;
+      final end = min(page + width, 21);
+      final batch = await Future.wait([
+        for (var p = page; p < end; p++) _loadPlazaPage(p),
+      ]);
+      batch.sort((a, b) => a.$1.compareTo(b.$1));
+      var halt = false;
+      for (final (p, info) in batch) {
+        final rows = info ?? (await _loadPlazaPage(p)).$2;
+        if (rows == null) {
+          failed = true;
+          halt = true;
           break;
         }
-        var added = 0;
-        for (final item in info.whereType<Map<String, dynamic>>()) {
-          final id = item['specialid'] as num?;
-          final name = item['specialname']?.toString() ?? '';
-          if (id == null || name.isEmpty || !seen.add(id.toInt())) continue;
-          var cover = item['imgurl']?.toString();
-          if (cover != null) cover = cover.replaceAll('{size}', '400');
-          final tracks = item['songcount'];
-          result.add(
-            KugouPlaylist(
-              id: id.toInt(),
-              name: name,
-              coverUrl: (cover == null || cover.isEmpty) ? null : cover,
-              trackCount: tracks is num ? tracks.toInt() : 0,
-            ),
-          );
-          added++;
-          if (result.length >= limit) {
-            stop = true;
-            break;
-          }
+        if (rows.isEmpty) {
+          complete = true;
+          halt = true;
+          break;
         }
-        if (added == 0 || info.length < pageSize) {
-          stop = true;
+        final added = _appendPlazaPage(result, seen, rows, limit);
+        onUpdate?.call(List<KugouPlaylist>.of(result));
+        if (added == 0 || rows.length < pageSize) {
+          complete = true;
+          halt = true;
+          break;
+        }
+        if (result.length >= limit) {
+          halt = true;
           break;
         }
       }
+      if (halt) break;
       page = end;
     }
-    debugPrint('[Kugou] 歌单广场 ${result.length} 个（JSON）');
-    return result;
+    if (!failed && page > 20) complete = true;
+    debugPrint(
+      '[Kugou] 歌单广场 ${result.length} 个（JSON${complete ? '' : '，未完'}）',
+    );
+    return (items: result, complete: complete);
   }
 
   Future<List<KugouPlaylist>> _plazaFromHtml(int limit) async {

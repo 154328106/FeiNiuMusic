@@ -29,7 +29,14 @@ class KugouSource implements MusicSource {
 
   /// 歌单广场缓存。它是抓官网 HTML 来的（一次 140KB），别每次进歌单页都抓。
   /// [playlistSongs] 也靠这份认出「这个 id 是广场歌单」，要走另一个接口。
+  ///
+  /// [_plazaOrdered] 是广场本身的顺序（界面按这个画）。[_plazaCache] 还会并进
+  /// 分类页点过的歌单，只用于认 id，不能拿去当广场列表。
   List<KugouPlaylist>? _plazaCache;
+  List<KugouPlaylist>? _plazaOrdered;
+  bool _plazaComplete = false;
+  Future<void>? _plazaInflight;
+  final List<void Function(List<KugouPlaylist>)> _plazaListeners = [];
 
   /// 新碟缓存。同时也是 [playlistSongs] 认出「这个 id 是专辑」的依据 ——
   /// 专辑要走 album/song，和歌单/榜单/广场都不是一个接口。
@@ -91,6 +98,10 @@ class KugouSource implements MusicSource {
     _rankCache = null;
     _songCache = null;
     _plazaCache = null;
+    _plazaOrdered = null;
+    _plazaComplete = false;
+    _plazaInflight = null;
+    _plazaListeners.clear();
     _albumCache = null;
     _singerCache = null;
     _knownSingers.clear();
@@ -118,21 +129,75 @@ class KugouSource implements MusicSource {
   }
 
   /// 歌单广场。JSON 按页取，调用方给的 [limit] 决定拿多少（推荐广场一共 600）。
-  Future<List<KugouPlaylist>> _plazaPlaylists({int limit = 600}) async {
-    final cached = _plazaCache;
-    if (cached != null && cached.length >= limit) {
-      return cached.length <= limit ? cached : cached.sublist(0, limit);
-    }
+  ///
+  /// 已经拿到的页会立刻交给 [onPartial]，并留在 [_plazaOrdered] 里。
+  /// 退出再进不用等 20 页重打完：有多少先画多少，没下完的页接着下。
+  Future<List<KugouPlaylist>> _plazaPlaylists({
+    int limit = 600,
+    void Function(List<KugouPlaylist>)? onPartial,
+  }) async {
+    if (onPartial != null) _plazaListeners.add(onPartial);
     try {
-      final lists = await _api.plazaPlaylists(limit: limit);
-      if (lists.isEmpty) {
+      final have = _plazaOrdered;
+      if (have != null && have.isNotEmpty) onPartial?.call(have);
+      while (!_plazaSatisfied(limit)) {
+        final before = _plazaOrdered?.length ?? 0;
+        final pending = _plazaInflight ??= _fillPlaza(limit);
+        await pending;
+        final after = _plazaOrdered?.length ?? 0;
+        // 这一轮一个都没多出来（网络失败），别在这里空转把页面钉死。
+        if (after == before) break;
+      }
+      final ordered = _plazaOrdered ?? const <KugouPlaylist>[];
+      if (ordered.isEmpty) {
         debugPrint('[KugouSource] 歌单广场解析为空');
       }
-      _rememberPlaza(lists);
-      return lists;
+      return _slicePlaza(ordered, limit);
+    } finally {
+      if (onPartial != null) _plazaListeners.remove(onPartial);
+    }
+  }
+
+  bool _plazaSatisfied(int limit) {
+    final have = _plazaOrdered;
+    if (have == null || have.isEmpty) return false;
+    return _plazaComplete || have.length >= limit;
+  }
+
+  List<KugouPlaylist> _slicePlaza(List<KugouPlaylist> lists, int limit) =>
+      lists.length <= limit ? lists : lists.sublist(0, limit);
+
+  void _publishPlaza(List<KugouPlaylist> ordered, {required bool complete}) {
+    _plazaOrdered = ordered;
+    if (complete) _plazaComplete = true;
+    _rememberPlaza(ordered);
+    for (final listener in List<void Function(List<KugouPlaylist>)>.of(
+      _plazaListeners,
+    )) {
+      listener(ordered);
+    }
+  }
+
+  /// 从已有页的下一页继续。和正在进行的那次共用同一个 Future，
+  /// 避免退出再进又平行打出一套 20 页。
+  Future<void> _fillPlaza(int limit) async {
+    final seed = List<KugouPlaylist>.of(_plazaOrdered ?? const []);
+    final startPage = seed.isEmpty ? 1 : (seed.length ~/ 30) + 1;
+    try {
+      final loaded = await _api.plazaPlaylists(
+        limit: limit,
+        startPage: startPage,
+        already: seed,
+        onUpdate: (soFar) => _publishPlaza(soFar, complete: false),
+      );
+      _publishPlaza(loaded.items, complete: loaded.complete);
+      if (loaded.items.isEmpty) {
+        debugPrint('[KugouSource] 歌单广场解析为空');
+      }
     } on KugouApiException catch (e) {
       debugPrint('[KugouSource] plazaPlaylists error: ${e.message}');
-      return const [];
+    } finally {
+      _plazaInflight = null;
     }
   }
 
@@ -448,24 +513,53 @@ class KugouSource implements MusicSource {
     ];
   }
 
+  SourcePlaylist _mapPlaylist(KugouPlaylist p) => SourcePlaylist(
+        id: '$id:${p.id}',
+        name: p.name,
+        coverId: p.coverUrl,
+        trackCount: p.trackCount,
+      );
+
+  List<SourcePlaylist> _composePlaylists(
+    List<KugouPlaylist> cloud,
+    List<KugouPlaylist> plaza,
+    int limit,
+  ) =>
+      [
+        for (final p in cloud) _mapPlaylist(p),
+        for (final p in plaza.take(limit)) _mapPlaylist(p),
+      ];
+
   @override
-  Future<List<SourcePlaylist>> playlists({int limit = 10}) async {
+  Future<List<SourcePlaylist>> playlists({int limit = 10}) =>
+      _loadPlaylists(limit: limit);
+
+  /// 歌单页用这个：云端歌单和广场每一页到了就回调，不必等 600 个齐。
+  Future<List<SourcePlaylist>> loadPlaylists(
+    void Function(List<SourcePlaylist>) onPartial, {
+    int limit = 600,
+  }) =>
+      _loadPlaylists(limit: limit, onPartial: onPartial);
+
+  Future<List<SourcePlaylist>> _loadPlaylists({
+    required int limit,
+    void Function(List<SourcePlaylist>)? onPartial,
+  }) async {
     try {
       // 只放歌单：自己的云端歌单在前，后面是广场。榜单走单独的排行榜入口。
-      final plaza = await _plazaPlaylists(limit: limit < 30 ? 30 : limit);
-      final lists = [
-        ...await _cloudPlaylists(),
-        ...plaza.take(limit),
-      ];
-      return [
-        for (final p in lists)
-          SourcePlaylist(
-            id: '$id:${p.id}',
-            name: p.name,
-            coverId: p.coverUrl,
-            trackCount: p.trackCount,
-          ),
-      ];
+      // 云端通常比广场快，先交出去，歌单页不用干等广场第一页。
+      final cloud = await _cloudPlaylists();
+      if (cloud.isNotEmpty) {
+        onPartial?.call(_composePlaylists(cloud, const [], limit));
+      }
+      final plazaLimit = limit < 30 ? 30 : limit;
+      final plaza = await _plazaPlaylists(
+        limit: plazaLimit,
+        onPartial: onPartial == null
+            ? null
+            : (lists) => onPartial(_composePlaylists(cloud, lists, limit)),
+      );
+      return _composePlaylists(cloud, plaza, limit);
     } on KugouApiException catch (e) {
       debugPrint('[KugouSource] playlists error: ${e.message}');
       return const [];

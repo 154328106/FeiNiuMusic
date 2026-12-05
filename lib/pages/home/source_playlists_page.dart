@@ -20,6 +20,7 @@ class SourcePlaylistsPage extends StatefulWidget {
     this.emptyHint,
     this.categoriesLoader,
     this.categoryLoader,
+    this.progressiveLoader,
   });
 
   final String title;
@@ -37,6 +38,12 @@ class SourcePlaylistsPage extends StatefulWidget {
 
   /// 按分类取歌单。选中某个分类时用它，选「全部」时仍走 [loader]。
   final Future<List<SourcePlaylist>> Function(String cat)? categoryLoader;
+
+  /// 给了它（且当前是「全部」）就用它代替 [loader]。
+  /// 每多拿到一批就回调一次，页面可以先把第一页画出来，不用等整表。
+  final Future<List<SourcePlaylist>> Function(
+    void Function(List<SourcePlaylist> partial) onPartial,
+  )? progressiveLoader;
 
   @override
   State<SourcePlaylistsPage> createState() => _SourcePlaylistsPageState();
@@ -76,14 +83,32 @@ class _SourcePlaylistsPageState extends State<SourcePlaylistsPage> {
   Future<void> _load() async {
     setState(() => _loading = true);
     final cat = _cat;
-    final items = cat == null
-        ? await widget.loader()
-        : await widget.categoryLoader!(cat);
-    if (!mounted) return;
-    setState(() {
-      _items = items;
-      _loading = false;
-    });
+    try {
+      final List<SourcePlaylist> items;
+      final progressive = widget.progressiveLoader;
+      if (cat != null) {
+        items = await widget.categoryLoader!(cat);
+      } else if (progressive != null) {
+        items = await progressive((partial) {
+          if (!mounted || partial.isEmpty) return;
+          setState(() {
+            _items = partial;
+            _loading = false;
+          });
+        });
+      } else {
+        items = await widget.loader();
+      }
+      if (!mounted) return;
+      setState(() {
+        _items = items;
+        _loading = false;
+      });
+    } catch (e, st) {
+      debugPrint('[SourcePlaylistsPage] 加载失败：$e\n$st');
+      if (!mounted) return;
+      setState(() => _loading = false);
+    }
   }
 
   void _selectCategory(String? cat) {

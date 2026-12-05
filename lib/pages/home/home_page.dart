@@ -927,6 +927,10 @@ class _HomePageState extends State<HomePage>
             () => source.playlists(limit: 600),
             categoriesLoader: source.playlistCategoryGroups,
             categoryLoader: source.playlistsByCategory,
+            // 广场一页就一百多 KB，600 个要翻 20 页。等齐了再画会一直转圈，
+            // 退出再进又重头打。第一页到了就先显示。
+            progressiveLoader: (onPartial) =>
+                source.loadPlaylists(onPartial, limit: 600),
           ),
         ),
         HomeShortcutItem(
@@ -1165,6 +1169,9 @@ class _HomePageState extends State<HomePage>
     String? emptyHint,
     Future<Map<String, List<String>>> Function()? categoriesLoader,
     Future<List<SourcePlaylist>> Function(String cat)? categoryLoader,
+    Future<List<SourcePlaylist>> Function(
+      void Function(List<SourcePlaylist> partial) onPartial,
+    )? progressiveLoader,
   }) {
     Navigator.of(context).push(
       buildAppPageRoute<void>(
@@ -1174,6 +1181,7 @@ class _HomePageState extends State<HomePage>
           emptyHint: emptyHint,
           categoriesLoader: categoriesLoader,
           categoryLoader: categoryLoader,
+          progressiveLoader: progressiveLoader,
         ),
       ),
     );
