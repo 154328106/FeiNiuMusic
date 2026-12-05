@@ -1037,6 +1037,9 @@ class KugouApiClient {
     return _md5Hex('$hash$_conceptKeySalt$_gwAppid${auth.mid}$uid');
   }
 
+  /// 概念版的 authorization 是账号级的，不用每首歌都重取一遍。
+  String _conceptAuthorization = '';
+
   /// 概念版三步取址。拿不到返回 null；每一步都打日志，方便看卡在哪。
   Future<String?> conceptSongUrl(
     String hash, {
@@ -1052,25 +1055,29 @@ class KugouApiClient {
     }
     final h = hash.toLowerCase();
     try {
-      // ① 拿 authorization
-      final verify = await _gateway(
-        '/v1/user_verify',
-        baseUrl: _gatewayBase,
-        params: {'module_id': '51'},
-        headers: {'x-router': _conceptXRouter},
-      );
-      final authorization = _deepString(verify, const ['auth']);
-      debugPrint(
-        '[KugouConcept] ① user_verify auth=${authorization.isEmpty ? "空" : "已取到"}',
-      );
-      if (authorization.isEmpty) return null;
+      // ① 拿 authorization（账号级，缓存住）
+      if (_conceptAuthorization.isEmpty) {
+        final verify = await _gateway(
+          '/v1/user_verify',
+          baseUrl: _gatewayBase,
+          params: {'module_id': '51'},
+          headers: {'x-router': _conceptXRouter},
+        );
+        _conceptAuthorization = _deepString(verify, const ['auth']);
+        debugPrint(
+          '[KugouConcept] ① user_verify auth='
+          '${_conceptAuthorization.isEmpty ? "空" : "已取到"} '
+          'raw=${_brief(verify)}',
+        );
+      }
+      if (_conceptAuthorization.isEmpty) return null;
 
       // ② 换成歌曲级 auth + open_time
       final authJson = await _gateway(
         '/v1/authorization',
         baseUrl: _gatewayBase,
         params: {
-          'authorization': authorization,
+          'authorization': _conceptAuthorization,
           'module_id': '51',
           'album_audio_id': albumAudioId ?? '0',
           'clientver': '11561',
@@ -1086,26 +1093,36 @@ class KugouApiClient {
       );
       if (songAuth.isEmpty) return null;
 
-      // ③ 换真实地址（这一步不签名，只带 key）
-      final tracker = await _gateway(
-        '/tracker/v5/url',
-        baseUrl: _gatewayBase,
-        noSignature: true,
-        params: {
-          ..._conceptTrackerParams,
-          'hash': h,
-          'auth': songAuth,
-          'open_time': openTime,
-          'quality': _conceptQuality(quality),
-          'album_id': albumId ?? '0',
-          'album_audio_id': albumAudioId ?? '0',
-          'key': _conceptKey(h),
-        },
-      );
-      final urls = _deepList(tracker, const ['url', 'urls']);
-      debugPrint('[KugouConcept] ③ tracker 返回 ${urls.length} 个地址');
-      for (final u in urls) {
-        if (u is String && u.isNotEmpty) return _httpsUrl(u);
+      // ③ 换真实地址
+      //
+      // 官方客户端这条接口**不签名**、只带 md5 算出来的 key（KuGouMusicApi
+      // 里就是 notSign: true）。但网关行为会变，所以两种都试一遍，先成功先用。
+      for (final unsigned in const [true, false]) {
+        final tracker = await _gateway(
+          '/tracker/v5/url',
+          baseUrl: _gatewayBase,
+          noSignature: unsigned,
+          params: {
+            ..._conceptTrackerParams,
+            'hash': h,
+            'auth': songAuth,
+            'open_time': openTime,
+            'quality': _conceptQuality(quality),
+            'album_id': albumId ?? '0',
+            'album_audio_id': albumAudioId ?? '0',
+            'key': _conceptKey(h),
+          },
+        );
+        final urls = _deepList(tracker, const ['url', 'urls']);
+        debugPrint(
+          '[KugouConcept] ③ tracker(${unsigned ? "不签名" : "带签名"}) '
+          '返回 ${urls.length} 个地址 '
+          '(hash=$h album_audio_id=${albumAudioId ?? "0"} '
+          'quality=${_conceptQuality(quality)}) raw=${_brief(tracker)}',
+        );
+        for (final u in urls) {
+          if (u is String && u.isNotEmpty) return _httpsUrl(u);
+        }
       }
       return null;
     } on KugouApiException catch (e) {
@@ -1132,6 +1149,12 @@ class KugouApiClient {
 
   static String _httpsUrl(String url) =>
       url.startsWith('http://') ? url.replaceFirst('http://', 'https://') : url;
+
+  /// 日志里只露一段响应原文，够看出服务端的 error_code / errmsg 就行。
+  static String _brief(Object? json, {int max = 400}) {
+    final text = json is String ? json : jsonEncode(json);
+    return text.length <= max ? text : '${text.substring(0, max)}…';
+  }
 
   /// 生成登录二维码。返回的 key 既是轮询凭据，也是二维码里的内容。
   Future<String> qrKey() async {
