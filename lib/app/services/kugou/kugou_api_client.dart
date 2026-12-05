@@ -1093,8 +1093,26 @@ class KugouApiClient {
     await registerDevice();
   }
 
+  /// 同一份云端歌单的并发请求合并成一次。
+  ///
+  /// 首次进歌单页时 SongsPage 和 HomePage 会同时各拉一遍，日志里「云端歌单
+  /// 5 个」连着出现两次、间隔 15ms —— 白跑一趟网络，也是首次进歌单慢的
+  /// 一部分原因。
+  final Map<String, Future<List<KugouPlaylist>>> _playlistsInflight = {};
+
   /// 登录用户的云端歌单（含「我喜欢」）。
-  Future<List<KugouPlaylist>> userPlaylists({int limit = 50}) async {
+  Future<List<KugouPlaylist>> userPlaylists({int limit = 50}) {
+    final key = 'lists.$limit.${KugouAuth.instance.userId}';
+    final pending = _playlistsInflight[key];
+    if (pending != null) return pending;
+    final future = _fetchPlaylists(
+      limit: limit,
+    ).whenComplete(() => _playlistsInflight.remove(key));
+    _playlistsInflight[key] = future;
+    return future;
+  }
+
+  Future<List<KugouPlaylist>> _fetchPlaylists({int limit = 50}) async {
     final auth = KugouAuth.instance;
     if (!auth.isLoggedIn.value) return const [];
     final json = await _gateway(
@@ -1159,7 +1177,22 @@ class KugouApiClient {
   }
 
   /// 云端歌单里的歌。分页拉，一页 200。
-  Future<List<KugouSong>> userPlaylistSongs(
+  /// 同一张歌单的并发请求合并成一次（同 [userPlaylists] 的理由）。
+  final Map<String, Future<List<KugouSong>>> _playlistSongsInflight = {};
+
+  Future<List<KugouSong>> userPlaylistSongs(int listId, {int limit = 300}) {
+    final key = 'songs.$listId.$limit';
+    final pending = _playlistSongsInflight[key];
+    if (pending != null) return pending;
+    final future = _fetchPlaylistSongs(
+      listId,
+      limit: limit,
+    ).whenComplete(() => _playlistSongsInflight.remove(key));
+    _playlistSongsInflight[key] = future;
+    return future;
+  }
+
+  Future<List<KugouSong>> _fetchPlaylistSongs(
     int listId, {
     int limit = 300,
   }) async {
