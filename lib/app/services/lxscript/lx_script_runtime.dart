@@ -115,6 +115,14 @@ class _LxEngine {
   final Queue<_LxTask> _backgroundTasks = Queue<_LxTask>();
   bool _draining = false;
 
+  /// 点播进来时，还排着的预取直接丢掉。正在跑的那一首停不下来，但不会再往后排。
+  void _dropBackground() {
+    while (_backgroundTasks.isNotEmpty) {
+      final task = _backgroundTasks.removeFirst();
+      if (!task.result.isCompleted) task.result.complete(null);
+    }
+  }
+
   /// 刚跑完的那个取址是不是等满了超时（队列串行，跑完立刻读，不会串）。
   bool _lastTimedOut = false;
 
@@ -203,7 +211,12 @@ class _LxEngine {
         timeout: timeout,
       ),
     );
-    (priority ? _foreground : _backgroundTasks).add(task);
+    if (priority) {
+      _dropBackground();
+      _foreground.add(task);
+    } else {
+      _backgroundTasks.add(task);
+    }
     unawaited(_runQueue());
     return task.result.future.then(
       (u) => (url: u, timedOut: task.timedOut, error: task.error),

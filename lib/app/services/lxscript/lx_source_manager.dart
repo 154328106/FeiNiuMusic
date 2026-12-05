@@ -288,7 +288,10 @@ class LxSourceManager {
         debugPrint('[LX] 这轮预算用完，剩下的脚本先不问，$platform/$songId 让给内置链');
         break;
       }
-      final slice = left < _perScript ? left : _perScript;
+      // 后台预取和正在点的歌共用一个 JS 引擎，预取占着引擎时切歌只能干等。
+      // 预取单次最多 2 秒，点播仍用 6 秒。
+      final cap = background ? _backgroundScript : _perScript;
+      final slice = left < cap ? left : cap;
 
       try {
         // 播放解灰链是逐个等的，给个更短超时：卡住的脚本别拖慢起播。
@@ -356,6 +359,9 @@ class LxSourceManager {
 
   /// 单个脚本的上限。
   static const Duration _perScript = Duration(seconds: 6);
+
+  /// 后台预取的单脚本上限。比点播短，避免预取把切歌堵在引擎外面。
+  static const Duration _backgroundScript = Duration(seconds: 2);
 
   /// 剩余预算少于这个数就不值得再起一个脚本了，直接让给内置链。
   static const Duration _minSlice = Duration(milliseconds: 1200);
