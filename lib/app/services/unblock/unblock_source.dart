@@ -382,6 +382,7 @@ class UnblockSourceService {
         platform: platform,
         background: isBackground,
         name: name,
+        singer: singer,
       );
     }
 
@@ -468,6 +469,7 @@ class UnblockSourceService {
       platform: platform,
       background: background,
       name: name,
+      singer: singer,
     );
     if (kwUrl != null) _lastSourceLabel = '免费源';
     return kwUrl;
@@ -539,9 +541,7 @@ class UnblockSourceService {
       if (url == null) return null;
       if (await validateResolvedUrl(url, durationMs: durationMs)) {
         if (attempt > 1) {
-          debugPrint(
-            '[Unblock] 聆澜第 $attempt 次重试拿到正常直链 $platform/$songId',
-          );
+          debugPrint('[Unblock] 聆澜第 $attempt 次重试拿到正常直链 $platform/$songId');
         } else {
           debugPrint('[Unblock] 聆澜命中 $platform/$songId');
         }
@@ -644,6 +644,7 @@ class UnblockSourceService {
     required String platform,
     required bool background,
     String? name,
+    String? singer,
   }) async {
     if (!freeFallbackActive) return null;
     final query = keyword ?? '';
@@ -652,6 +653,7 @@ class UnblockSourceService {
     final url = await FreeUnblockSources.resolve(
       keyword: query,
       name: name,
+      singer: singer,
       durationMs: durationMs,
       quality: effectiveQuality,
     );
@@ -723,11 +725,27 @@ class UnblockSourceService {
     }
   }
 
+  /// 聆澜两次请求之间的最小间隔。
+  ///
+  /// 内置的 `CERU_KEY` 是「未验证通道」（免费档），它限的是**每秒请求数**，
+  /// 不是同时在跑的并发数 —— 日志里并发降到 3 照样撞「未验证通道已达每 IP
+  /// 速率上限」。这里在发请求前强制排队，把速率压到上限之下。
+  static const Duration _lianlanMinGap = Duration(milliseconds: 160);
+
+  DateTime _lianlanLastAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  Future<void> _lianlanThrottle() async {
+    final wait = _lianlanMinGap - DateTime.now().difference(_lianlanLastAt);
+    if (wait > Duration.zero) await Future<void>.delayed(wait);
+    _lianlanLastAt = DateTime.now();
+  }
+
   Future<String?> _requestOnce({
     required String platform,
     required String songId,
     required String apiKey,
   }) async {
+    await _lianlanThrottle();
     final lianlanQ = lianlanQuality(effectiveQuality);
     final url = UnblockSourceConfig.lianlanEndpoint
         .replaceAll('{source}', platform)

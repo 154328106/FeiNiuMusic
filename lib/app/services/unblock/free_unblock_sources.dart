@@ -43,16 +43,23 @@ class FreeUnblockSources {
     required String keyword,
     required int durationMs,
     String? name,
+    String? singer,
     String? quality,
   }) async {
     if (keyword.trim().isEmpty) return null;
 
-    final kugou = await _kugou(keyword, name, durationMs);
+    final kugou = await _kugou(keyword, name, durationMs, singer: singer);
     if (kugou != null) {
       debugPrint('[Unblock] 酷狗命中 $keyword');
       return kugou;
     }
-    final kuwo = await _kuwo(keyword, name, durationMs, quality);
+    final kuwo = await _kuwo(
+      keyword,
+      name,
+      durationMs,
+      quality,
+      singer: singer,
+    );
     if (kuwo != null) {
       debugPrint('[Unblock] 酷我命中 $keyword');
       return kuwo;
@@ -65,6 +72,69 @@ class FreeUnblockSources {
       .replaceAll(RegExp(r'[（(\[【][^）)\]】]*[）)\]】]'), '')
       .replaceAll(RegExp(r'[\s·・\-—_,，.。!！?？:：/&、]+'), '')
       .toLowerCase();
+
+  /// 歌手归一：只留字母和汉字。
+  static String _normArtist(String s) =>
+      s.replaceAll(RegExp(r'[\s·・\-—_,，.。!！?？:：/&、+]+'), '').toLowerCase();
+
+  /// 变体标记：翻唱、伴奏、DJ 这些必须和原曲区分开。
+  ///
+  /// 「晴天 (合唱版Live)」被 [_normTitle] 去掉括号后和「晴天」一模一样，
+  /// 只看歌名就会匹配成别人的翻唱 —— 2026-12 就这么把易广成的合唱版
+  /// 当成周杰伦原唱播了出来。
+  static const List<String> _variantTags = [
+    '翻唱',
+    'cover',
+    '伴奏',
+    '伴唱',
+    '合唱',
+    '对唱',
+    '重唱',
+    '和声',
+    'live',
+    '现场',
+    '演唱会',
+    'dj',
+    'remix',
+    '混音',
+    '加速',
+    '降速',
+    '慢速',
+    '女声',
+    '男声',
+    '女生',
+    '男生',
+    '童声',
+    '烟嗓',
+    '治愈',
+    '空灵',
+    '钢琴',
+    '吉他',
+    '弦乐',
+    '纯音乐',
+    '独奏',
+    'instrumental',
+    'karaoke',
+    'ktv',
+    'demo',
+    '戏腔',
+    '史诗',
+    '抒情',
+  ];
+
+  static Set<String> _variantSet(String raw) {
+    final lower = raw.toLowerCase();
+    return {
+      for (final tag in _variantTags)
+        if (lower.contains(tag)) tag,
+    };
+  }
+
+  /// 歌手是否算同一位：互相包含即可（「周杰伦」对「周杰伦/杨瑞代」）。
+  static bool _artistMatch(String target, String candidate) {
+    if (target.length < 2 || candidate.length < 2) return false;
+    return candidate.contains(target) || target.contains(candidate);
+  }
 
   static Future<String?> _get(String url, {String? userAgent}) async {
     try {
@@ -92,7 +162,8 @@ class FreeUnblockSources {
     }
   }
 
-  /// 挑选规则：前 8 条里第一条「歌名匹配 + 时长差 5 秒内」的。
+  /// 挑选规则：前 8 条里第一条「歌名相同 + 没有多出来的变体标记 + 歌手能对上
+  /// + 时长差 5 秒内」的。
   ///
   /// 不再「都不满足就取第一条」——那样会把同名翻唱/无关歌顶进队列（搜
   /// 「夜访巴赫曲」命中「小天使」就是这么来的）。挑不到就返回 null，宁可放弃。
@@ -101,17 +172,31 @@ class FreeUnblockSources {
     int durationMs,
     int Function(T) durationOf,
     String? name,
-    String Function(T) nameOf,
-  ) {
+    String Function(T) nameOf, {
+    String? singer,
+    String Function(T)? singerOf,
+  }) {
     if (list.isEmpty) return null;
     final target = name == null ? '' : _normTitle(name);
+    final targetSinger = singer == null ? '' : _normArtist(singer);
+    final targetVariants = name == null ? const <String>{} : _variantSet(name);
     for (final item in list.take(8)) {
-      final normed = _normTitle(nameOf(item));
-      final nameOk =
-          target.isEmpty || normed == target || normed.contains(target);
+      final raw = nameOf(item);
+      // 歌名要求相同：以前用 normed.contains(target)，任何带同名前缀的都能
+      // 混进来（「晴天」命中「晴天 (合唱版Live) 易广成」）。
+      if (target.isNotEmpty && _normTitle(raw) != target) continue;
+      // 候选自带原曲没有的变体标记（合唱版 / DJ / 伴奏…）一律不要。
+      if (_variantSet(raw).difference(targetVariants).isNotEmpty) continue;
+      // 两边都有歌手却完全对不上，多半是翻唱。
+      if (singerOf != null && targetSinger.isNotEmpty) {
+        final candSinger = _normArtist(singerOf(item));
+        if (candSinger.isNotEmpty && !_artistMatch(targetSinger, candSinger)) {
+          continue;
+        }
+      }
       final d = durationOf(item);
       final timeOk = d <= 0 || durationMs <= 0 || (d - durationMs).abs() < 5000;
-      if (nameOk && timeOk) return item;
+      if (timeOk) return item;
     }
     return null;
   }
@@ -181,8 +266,9 @@ class FreeUnblockSources {
   static Future<String?> _kugou(
     String keyword,
     String? name,
-    int durationMs,
-  ) async {
+    int durationMs, {
+    String? singer,
+  }) async {
     final query = Uri.encodeQueryComponent(keyword);
     final body = await _get(
       'https://mobilecdn.kugou.com/api/v3/search/song'
@@ -195,7 +281,15 @@ class FreeUnblockSources {
     if (info is! List) return null;
 
     final songs =
-        <({String hash, String albumId, String name, int durationMs})>[];
+        <
+          ({
+            String hash,
+            String albumId,
+            String name,
+            String singer,
+            int durationMs,
+          })
+        >[];
     for (final item in info) {
       if (item is! Map) continue;
       final hash = item['hash'];
@@ -206,6 +300,7 @@ class FreeUnblockSources {
         hash: hash,
         albumId: rawAlbum is String ? rawAlbum : '${rawAlbum ?? 0}',
         name: (item['songname'] ?? item['filename'] ?? '').toString(),
+        singer: (item['singername'] ?? item['author_name'] ?? '').toString(),
         durationMs: (seconds is int ? seconds : 0) * 1000,
       ));
     }
@@ -215,6 +310,8 @@ class FreeUnblockSources {
       (s) => s.durationMs,
       name,
       (s) => s.name,
+      singer: singer,
+      singerOf: (s) => s.singer,
     );
     if (match == null) return null;
 
@@ -238,8 +335,9 @@ class FreeUnblockSources {
     String keyword,
     String? name,
     int durationMs,
-    String? quality,
-  ) async {
+    String? quality, {
+    String? singer,
+  }) async {
     final query = Uri.encodeQueryComponent(keyword);
     final body = await _get(
       'https://search.kuwo.cn/r.s?&correct=1&vipver=1&stype=comprehensive'
@@ -256,7 +354,8 @@ class FreeUnblockSources {
     final abslist = musicpage['abslist'];
     if (abslist is! List) return null;
 
-    final songs = <({String rid, String name, int durationMs})>[];
+    final songs =
+        <({String rid, String name, String singer, int durationMs})>[];
     for (final item in abslist) {
       if (item is! Map) continue;
       final musicrid = item['MUSICRID'];
@@ -268,6 +367,7 @@ class FreeUnblockSources {
       songs.add((
         rid: rid,
         name: (item['SONGNAME'] ?? item['NAME'] ?? '').toString(),
+        singer: (item['ARTIST'] ?? '').toString(),
         durationMs: seconds * 1000,
       ));
     }
@@ -277,6 +377,8 @@ class FreeUnblockSources {
       (s) => s.durationMs,
       name,
       (s) => s.name,
+      singer: singer,
+      singerOf: (s) => s.singer,
     );
     if (match == null) return null;
 
