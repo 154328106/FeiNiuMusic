@@ -620,7 +620,7 @@ class UnblockSourceService {
         data: {
           'platform': _ikunPlatform(platform),
           'musicId': songId,
-          'quality': quality,
+          'quality': _ikunQuality(quality),
           'authst': apiKey,
         },
         options: Options(
@@ -702,6 +702,16 @@ class UnblockSourceService {
         return platform;
       default:
         return platform;
+    }
+  }
+
+  /// ikun 只认 128k / 320k / flac / hires，24bit 档统一降到 flac。
+  static String _ikunQuality(String quality) {
+    switch (quality) {
+      case 'flac24bit':
+        return 'flac';
+      default:
+        return quality;
     }
   }
 
