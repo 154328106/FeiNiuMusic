@@ -36,11 +36,17 @@ class KugouVipClaimer {
   Future<void> runIfDue() async {
     if (_running) return;
     await KugouAuth.instance.ensureLoaded();
-    if (!KugouAuth.instance.isLoggedIn.value) return;
-    if (await claimedToday()) return;
+    final loggedIn = KugouAuth.instance.isLoggedIn.value;
+    final done = loggedIn && await claimedToday();
+    debugPrint('[KugouVip] 检查今日领取：已登录=$loggedIn，今日已领=$done');
+    if (!loggedIn || done) return;
     _running = true;
     try {
       await _claim();
+    } catch (e) {
+      // 这里必须自己兜住：调用方是 unawaited，异常冒出去只会被 Zone 静默
+      // 丢掉，日志里连个字都不会有（第一版就是这样，完全看不出有没有跑）。
+      debugPrint('[KugouVip] 领取流程异常：$e');
     } finally {
       _running = false;
     }
@@ -57,6 +63,13 @@ class KugouVipClaimer {
   Future<int> _claim() async {
     final client = KugouApiClient.instance;
     var any = false;
+
+    // ⓪ 没有 dfid 时会员曲一律取不到（日志里的 `data: []` 是酷狗按 IP 限流，
+    //    过一会儿就好），先补一发；补不上也继续领，领按账号走。
+    if (!KugouAuth.instance.hasDfid) {
+      debugPrint('[KugouVip] dfid 缺失，先补注册一次');
+      await client.retryDfidIfMissing();
+    }
 
     // ① 看广告领（每天一次）
     if (await client.reportConceptAdPlay()) any = true;

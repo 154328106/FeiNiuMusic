@@ -1188,6 +1188,26 @@ class KugouApiClient {
     await registerDevice();
   }
 
+  DateTime? _lastDfidRetry;
+
+  /// 缺 dfid 时补一次设备注册，10 分钟内只补一次。
+  ///
+  /// 会员曲的取址接口认 dfid；没有它官方那条路等于白跑（一律 20018）。
+  /// 注册失败多半是酷狗按 IP 限流（回 `data: []`），隔一会儿补一发比开机
+  /// 死磕一次有效，也不能补太勤 —— 越补越被限。
+  Future<void> retryDfidIfMissing() async {
+    final auth = KugouAuth.instance;
+    await auth.ensureLoaded();
+    if (auth.hasDfid) return;
+    final last = _lastDfidRetry;
+    if (last != null &&
+        DateTime.now().difference(last) < const Duration(minutes: 10)) {
+      return;
+    }
+    _lastDfidRetry = DateTime.now();
+    await registerDevice();
+  }
+
   /// 登录用户的云端歌单（含「我喜欢」）。
   Future<List<KugouPlaylist>> userPlaylists({int limit = 50}) async {
     final auth = KugouAuth.instance;

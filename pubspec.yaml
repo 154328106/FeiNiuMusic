@@ -1,5 +1,5 @@
 name: feiniu_music
-description: "飞牛音乐客户端"
+description: "飞牛音乐客户�?
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: "none" # Remove this line if you wish to publish to pub.dev
@@ -16,7 +16,7 @@ publish_to: "none" # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 8.8.26+26
+version: 8.8.27+27
 
 environment:
   sdk: ^3.10.8
@@ -38,10 +38,8 @@ dependencies:
   shared_preferences: ^2.2.2
   dio: ^5.4.0
   crypto: ^3.0.6
-  # 网易云接口加密需要 AES-128-CBC/ECB（RAW RSA 用 Dart 原生 BigInt.modPow）
-  pointycastle: ^3.7.0
-  # LX（洛雪）脚本音源在应用内跑 JS：iOS 走系统 JavaScriptCore、Android 走 QuickJS。
-  flutter_js: ^0.8.0
+  # 网易云接口加密需�?AES-128-CBC/ECB（RAW RSA �?Dart 原生 BigInt.modPow�?  pointycastle: ^3.7.0
+  # LX（洛雪）脚本音源在应用内�?JS：iOS 走系�?JavaScriptCore、Android �?QuickJS�?  flutter_js: ^0.8.0
   signals: ^6.3.0
   signals_flutter: ^6.3.0
   just_audio: ^0.10.5
@@ -77,9 +75,7 @@ dependencies:
   media_cast_dlna: ^0.3.1
   webview_flutter: ^4.10.0
   webview_flutter_android: ^4.13.0
-  # Windows 桌面端 sqflite 需走 ffi（系统 winsqlite3.dll）。从 dev 提升为
-  # 正式依赖：仅 Windows 构建/运行时使用，Android 不受影响。
-  sqflite_common_ffi: ^2.4.2
+  # Windows 桌面�?sqflite 需�?ffi（系�?winsqlite3.dll）。从 dev 提升�?  # 正式依赖：仅 Windows 构建/运行时使用，Android 不受影响�?  sqflite_common_ffi: ^2.4.2
   liquid_glass_widgets: ^0.30.1
   gbk_codec: ^0.4.0
 
@@ -99,10 +95,7 @@ dev_dependencies:
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
 
-# 让 sqlite3 原生资产走系统库（Windows 的 winsqlite3.dll），避免其构建钩子
-# 从 GitHub 下载预编译二进制（离线/受限网络会失败）。仅影响测试编译——
-# sqlite3 是 sqflite_common_ffi 的传递依赖（dev），不进 app 构建图。
-hooks:
+# �?sqlite3 原生资产走系统库（Windows �?winsqlite3.dll），避免其构建钩�?# �?GitHub 下载预编译二进制（离�?受限网络会失败）。仅影响测试编译—�?# sqlite3 �?sqflite_common_ffi 的传递依赖（dev），不进 app 构建图�?hooks:
   user_defines:
     sqlite3:
       source: system
@@ -141,8 +134,7 @@ flutter:
     - assets/preview/player_style_spectrum.png
     - assets/preview/style_preview_cover.jpg
     - assets/preview/genre_bg.png
-    # 音乐来源图标（「我的 → 音乐来源」用）
-    - assets/source/feiniu.png
+    # 音乐来源图标（「我�?�?音乐来源」用�?    - assets/source/feiniu.png
     - assets/source/netease.png
     - assets/source/qq.png
     - assets/source/kugou.png
@@ -180,21 +172,15 @@ flutter_launcher_icons:
   ios: true
   image_path: "assets/icon/app_icon.png"
   min_sdk_android: 21
-  # Android 8+ 自适应图标：launcher 按形状（圆/方/水滴）裁切并做视差。
-  # 背景用徽标底色（纯红），前景用满幅合成图 —— 前景被缩进安全区（内 66%）后
-  # 红叠红看不出边界，图形稳居中心不会被裁；legacy 机型仍用 image_path。
-  adaptive_icon_background: "#3676FC"
+  # Android 8+ 自适应图标：launcher 按形状（�?�?水滴）裁切并做视差�?  # 背景用徽标底色（纯红），前景用满幅合成图 —�?前景被缩进安全区（内 66%）后
+  # 红叠红看不出边界，图形稳居中心不会被裁；legacy 机型仍用 image_path�?  adaptive_icon_background: "#3676FC"
   adaptive_icon_foreground: "assets/icon/app_icon.png"
-  # iOS 图标不允许带 alpha（透明）通道，否则 App Store 审核会被拒；
-  # 透明区域填充为白色，由 iOS 自行套圆角。
-  remove_alpha_ios: true
-  # macOS 应用图标：从同一张源图生成 AppIcon（16~1024 多尺寸）。
-  # 运行 `dart run flutter_launcher_icons` 生效。
-  macos:
+  # iOS 图标不允许带 alpha（透明）通道，否�?App Store 审核会被拒；
+  # 透明区域填充为白色，�?iOS 自行套圆角�?  remove_alpha_ios: true
+  # macOS 应用图标：从同一张源图生�?AppIcon�?6~1024 多尺寸）�?  # 运行 `dart run flutter_launcher_icons` 生效�?  macos:
     generate: true
-  # Windows 桌面图标：从同一张源图生成 app_icon.ico（含 16/32/48/256 多分辨率），
-  # 打包进 exe 作为程序/任务栏图标。运行 `dart run flutter_launcher_icons` 生效。
-  windows:
+  # Windows 桌面图标：从同一张源图生�?app_icon.ico（含 16/32/48/256 多分辨率），
+  # 打包�?exe 作为程序/任务栏图标。运�?`dart run flutter_launcher_icons` 生效�?  windows:
     generate: true
     image_path: "assets/icon/app_icon.png"
     icon_size: 256

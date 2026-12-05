@@ -9,6 +9,7 @@ import '../unblock/expiring_set.dart';
 import '../unblock/unblock_source.dart';
 import '../playback_log_service.dart';
 import 'kugou_api_client.dart';
+import 'kugou_auth.dart';
 import 'kugou_models.dart';
 
 /// 一首歌取址与兜底要用到的信息。
@@ -137,6 +138,11 @@ class KugouPlaybackService {
 
   Future<String?> _resolveOnce(String hash) async {
     final meta = _meta[hash];
+    // 没有 dfid 时官方取址一律 20018（会员曲按设备+账号发地址），
+    // 先补一发再竞速；10 分钟内只补一次，别把风控惹毛。
+    if (!KugouAuth.instance.hasDfid) {
+      await KugouApiClient.instance.retryDfidIfMissing();
+    }
     try {
       // 官方与第三方音源并发竞速，谁先回用谁。
       final (url, label) = await UnblockSourceService.firstLabeled([
