@@ -156,6 +156,19 @@ class KugouPlaybackService {
             ),
           ),
         ),
+        // 概念版链路：主站接口对概念版 VIP 一律 20018，这条用概念版自己的
+        // page_id/pid 换地址。三步串行比较慢，抢不过别人也算正常 —— 它的
+        // 日志会照常打出来，能一眼看出卡在哪一步。
+        (
+          '概念版',
+          UnblockSourceService.guardNull(
+            () => KugouApiClient.instance.conceptSongUrl(
+              hash,
+              albumId: meta?.albumId,
+              albumAudioId: meta?.albumAudioId,
+            ),
+          ),
+        ),
         (
           '第三方',
           UnblockSourceService.guardNull(

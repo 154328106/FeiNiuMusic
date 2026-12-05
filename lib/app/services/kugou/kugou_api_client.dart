@@ -809,6 +809,7 @@ class KugouApiClient {
     String? baseUrl,
     String method = 'GET',
     bool web = false,
+    bool noSignature = false,
     Map<String, String> params = const {},
     Map<String, dynamic>? data,
     String? textBody,
@@ -823,7 +824,9 @@ class KugouApiClient {
     final body = textBody != null || data != null
         ? utf8.encode(bodyText)
         : null;
-    all['signature'] = _signature(all, bodyText, web: web);
+    // 概念版取址（/tracker/v5/url）不带 signature，只带一个 md5 算出来的 key，
+    // 带错签名反而会被网关拒。
+    if (!noSignature) all['signature'] = _signature(all, bodyText, web: web);
     final query = all.entries
         .map((e) => '${e.key}=${Uri.encodeQueryComponent(e.value)}')
         .join('&');
@@ -990,6 +993,145 @@ class KugouApiClient {
     }
     return 0;
   }
+
+  // ---------------------------------------------------------------------
+  // 概念版专属取址
+  //
+  // 概念版 VIP 是 `busi_vip`（概念版业务会员），而主站取址接口认的是主站
+  // `user_type` —— 所以「听歌领」拿到的 VIP **不会**让主站的 20018 消失。
+  // 概念版自己有一条链：user_verify 拿 authorization → authorization 换
+  // auth+open_time → tracker/v5/url 用概念版 page_id/pid 换地址。
+  // ---------------------------------------------------------------------
+
+  /// 概念版 key 盐（标准版是 `57ae12eb6890223e355ccfcb74edf70d`）。
+  static const String _conceptKeySalt = '185672dd44712f60bb1736df5a377e82';
+
+  /// 概念版网关的目标服务。
+  static const String _conceptXRouter = 'trackercdngz.kugou.com';
+
+  /// 概念版 `tracker/v5/url` 的固定参数（对齐官方客户端抓包）。
+  static const Map<String, String> _conceptTrackerParams = {
+    'area_code': '1',
+    'module': '',
+    'need_m': '0',
+    'ssa_flag': 'is_fromtrack',
+    'version': '11430',
+    'ptype': '0',
+    'need_ogg': '1',
+    'page_id': '967177915',
+    'mtype': '0',
+    'behavior': 'play',
+    'pid': '411',
+    'module_id': '51',
+    'cmd': '26',
+    'ppage_id': '356753938,823673182,967485191',
+    'clientver': '11561',
+    'pidversion': '3001',
+    'cdnBackup': '1',
+  };
+
+  /// 概念版 key：`md5(hash + 盐 + appid + mid + userid)`。
+  static String _conceptKey(String hash) {
+    final auth = KugouAuth.instance;
+    final uid = auth.userId.isEmpty ? '0' : auth.userId;
+    return _md5Hex('$hash$_conceptKeySalt$_gwAppid${auth.mid}$uid');
+  }
+
+  /// 概念版三步取址。拿不到返回 null；每一步都打日志，方便看卡在哪。
+  Future<String?> conceptSongUrl(
+    String hash, {
+    String? albumId,
+    String? albumAudioId,
+    String quality = 'flac',
+  }) async {
+    final auth = KugouAuth.instance;
+    await auth.ensureLoaded();
+    if (!auth.isLoggedIn.value) {
+      debugPrint('[KugouConcept] 未登录，跳过概念版取址');
+      return null;
+    }
+    final h = hash.toLowerCase();
+    try {
+      // ① 拿 authorization
+      final verify = await _gateway(
+        '/v1/user_verify',
+        baseUrl: _gatewayBase,
+        params: {'module_id': '51'},
+        headers: {'x-router': _conceptXRouter},
+      );
+      final authorization = _deepString(verify, const ['auth']);
+      debugPrint(
+        '[KugouConcept] ① user_verify auth=${authorization.isEmpty ? "空" : "已取到"}',
+      );
+      if (authorization.isEmpty) return null;
+
+      // ② 换成歌曲级 auth + open_time
+      final authJson = await _gateway(
+        '/v1/authorization',
+        baseUrl: _gatewayBase,
+        params: {
+          'authorization': authorization,
+          'module_id': '51',
+          'album_audio_id': albumAudioId ?? '0',
+          'clientver': '11561',
+          'hash': h,
+        },
+        headers: {'x-router': _conceptXRouter},
+      );
+      final songAuth = _deepString(authJson, const ['auth']);
+      final openTime = _deepString(authJson, const ['open_time']);
+      debugPrint(
+        '[KugouConcept] ② authorization auth=${songAuth.isEmpty ? "空" : "已取到"} '
+        'open_time=$openTime',
+      );
+      if (songAuth.isEmpty) return null;
+
+      // ③ 换真实地址（这一步不签名，只带 key）
+      final tracker = await _gateway(
+        '/tracker/v5/url',
+        baseUrl: _gatewayBase,
+        noSignature: true,
+        params: {
+          ..._conceptTrackerParams,
+          'hash': h,
+          'auth': songAuth,
+          'open_time': openTime,
+          'quality': _conceptQuality(quality),
+          'album_id': albumId ?? '0',
+          'album_audio_id': albumAudioId ?? '0',
+          'key': _conceptKey(h),
+        },
+      );
+      final urls = _deepList(tracker, const ['url', 'urls']);
+      debugPrint('[KugouConcept] ③ tracker 返回 ${urls.length} 个地址');
+      for (final u in urls) {
+        if (u is String && u.isNotEmpty) return _httpsUrl(u);
+      }
+      return null;
+    } on KugouApiException catch (e) {
+      debugPrint('[KugouConcept] 链路失败：${e.message}');
+      return null;
+    }
+  }
+
+  /// 概念版 tracker 认的 quality 取值。
+  static String _conceptQuality(String q) {
+    switch (q.toLowerCase()) {
+      case '128k':
+      case '128':
+        return '128';
+      case '320k':
+      case '320':
+        return '320';
+      case 'hires':
+        return 'hires';
+      default:
+        return 'flac';
+    }
+  }
+
+  static String _httpsUrl(String url) =>
+      url.startsWith('http://') ? url.replaceFirst('http://', 'https://') : url;
 
   /// 生成登录二维码。返回的 key 既是轮询凭据，也是二维码里的内容。
   Future<String> qrKey() async {
