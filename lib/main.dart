@@ -29,6 +29,7 @@ import 'app/services/feiniu/auth_service.dart';
 import 'app/services/feiniu/fn_connection_probe_service.dart';
 import 'app/services/song_match/match_source_state.dart';
 import 'app/services/kugou/kugou_api_client.dart';
+import 'app/services/kugou/kugou_vip_claimer.dart';
 import 'app/services/kugou/kugou_auth.dart';
 import 'app/services/kuwo/kuwo_auth.dart';
 import 'app/services/qq/qq_auth.dart';
@@ -146,6 +147,9 @@ Future<void> main() async {
   await KuwoAuth.instance.ensureLoaded();
   // dfid 只在扫码成功那一刻注册；那次失败就一直空着。补一发，不等它。
   unawaited(KugouApiClient.instance.ensureDeviceRegistered());
+  // 概念版每天领一次 VIP：领完会员曲才拿得到地址（否则官方取址一律 20018）。
+  // 每天只跑一次、失败不重试，后台进行，不拖开屏。
+  unawaited(KugouVipClaimer.instance.runIfDue());
   await MusicSourceRegistry.instance.ensureLoaded();
   await UnblockSourceService.instance.load();
   // LX 脚本音源：后台起已启用脚本的 JS 运行时（不阻塞启动；解灰链调用前
@@ -318,7 +322,6 @@ void _warmupConnection() {
 void _warmupDirectIpConnection() {
   // fire-and-forget：不 await，不抛异常到顶层
   unawaited(
-    FnConnectionProbeService.instance
-        .upgradeLiveConnectionToHttpsIfRedirects(),
+    FnConnectionProbeService.instance.upgradeLiveConnectionToHttpsIfRedirects(),
   );
 }

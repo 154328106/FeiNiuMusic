@@ -84,7 +84,10 @@ class KugouPlaybackService {
   /// prepareQueue 里的分批只管得住**一次调用**。冷启动时恢复播放队列、
   /// 首页收藏、歌曲页会同时各来一轮，三个 8 并发叠在一起就是 24 个请求
   /// 挤在同一毫秒 —— 聆澜直接 429。这里按整个 App 算总数。
-  static const int _maxConcurrent = 5;
+  /// 5 降到 3：聆澜内置的 `CERU_KEY` 是「未验证通道」（免费档），有**每 IP
+  /// 速率上限**，日志里 10 首连打必撞「请求过于频繁」。3 并发能把一整张歌单
+  /// 的预筛压在上限之下，代价只是冷启动多几百毫秒。
+  static const int _maxConcurrent = 3;
   int _active = 0;
   final List<Completer<void>> _waiting = [];
 

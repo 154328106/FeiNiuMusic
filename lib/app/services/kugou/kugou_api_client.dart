@@ -76,6 +76,9 @@ class KugouApiClient {
       'Android15-1070-11440-46-0-DiscoveryDRADProtocol-wifi';
 
   static const String _gatewayBase = 'https://gateway.kugou.com';
+
+  /// 会员详情走独立网关（kugouvip），和 gateway 不是同一台。
+  static const String _vipBase = 'https://kugouvip.kugou.com';
   static const String _loginBase = 'https://login-user.kugou.com';
   static const String _userService = 'https://userservice.kugou.com';
 
@@ -873,6 +876,119 @@ class KugouApiClient {
       throw KugouApiException('响应格式异常');
     }
     return decoded;
+  }
+
+  // ---------------------------------------------------------------------
+  // 概念版签到领 VIP
+  //
+  // 概念版（KugouYoung）每天可以白拿概念版 VIP：一次「听歌领」+ 一次
+  // 「看广告上报」。两个接口只校验登录态和活动 id，不校验是否真的听了歌、
+  // 真的播了广告。领完必须回读会员详情，把 vipType 写回本地 —— 取址接口
+  // 认的是 cookie 里的 vipType，不刷新的话会员曲照样 20018。
+  // ---------------------------------------------------------------------
+
+  /// 概念版「听歌领 VIP」的活动 id。
+  static const String _conceptListenVipSourceId = '90139';
+
+  /// 概念版「看广告领 VIP」的广告位 id。
+  static const int _conceptAdId = 12307537187;
+
+  /// 上报一次 30 秒广告播放，换一次概念版 VIP。
+  Future<bool> reportConceptAdPlay() async {
+    await KugouAuth.instance.ensureLoaded();
+    if (!KugouAuth.instance.isLoggedIn.value) return false;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    try {
+      final json = await _gateway(
+        '/youth/v1/ad/play_report',
+        method: 'POST',
+        data: {
+          'ad_id': _conceptAdId,
+          'play_start': now - 30000,
+          'play_end': now,
+        },
+      );
+      final ok =
+          json['status'] == 1 || _deepInt(json, const ['error_code']) == 0;
+      debugPrint(
+        '[KugouVip] 广告上报 ${ok ? '成功' : '失败'}：'
+        '${json['error_msg'] ?? json['errmsg'] ?? ''}',
+      );
+      return ok;
+    } on KugouApiException catch (e) {
+      debugPrint('[KugouVip] 广告上报异常：${e.message}');
+      return false;
+    }
+  }
+
+  /// 领取「听歌领 VIP」的某一天。`receiveDay` 从 0 开始；已领过的天服务端会拒。
+  Future<bool> receiveConceptListenVip({int receiveDay = 0}) async {
+    await KugouAuth.instance.ensureLoaded();
+    if (!KugouAuth.instance.isLoggedIn.value) return false;
+    try {
+      final json = await _gateway(
+        '/youth/v1/recharge/receive_vip_listen_song',
+        method: 'POST',
+        params: {
+          'source_id': _conceptListenVipSourceId,
+          'receive_day': '$receiveDay',
+        },
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+      );
+      final ok =
+          json['status'] == 1 || _deepInt(json, const ['error_code']) == 0;
+      debugPrint(
+        '[KugouVip] 听歌领第 $receiveDay 天 ${ok ? '成功' : '失败'}：'
+        '${json['error_msg'] ?? json['errmsg'] ?? ''}',
+      );
+      return ok;
+    } on KugouApiException catch (e) {
+      debugPrint('[KugouVip] 听歌领异常：${e.message}');
+      return false;
+    }
+  }
+
+  /// 读概念版会员详情，把会员类型写回本地，返回刷新后的 `vipType`。
+  Future<int> refreshVipType() async {
+    await KugouAuth.instance.ensureLoaded();
+    if (!KugouAuth.instance.isLoggedIn.value) return KugouAuth.instance.vipType;
+    try {
+      final json = await _gateway(
+        '/v1/get_union_vip',
+        baseUrl: _vipBase,
+        params: {'busi_type': 'concept'},
+      );
+      final vip = _parseVipType(json);
+      await KugouAuth.instance.updateVipType(vip);
+      debugPrint('[KugouVip] 会员类型刷新为 $vip');
+      return vip;
+    } on KugouApiException catch (e) {
+      debugPrint('[KugouVip] 会员详情读取失败：${e.message}');
+      return KugouAuth.instance.vipType;
+    }
+  }
+
+  /// 从 union vip 响应里挑出取址接口认的会员档位。
+  ///
+  /// 主站 `user_type`（13 普通 / 21 超级）才是取址认的值；概念版 `busi_vip`
+  /// 只说明签到有没有生效，没有主站档位时退一步当普通会员（1）。
+  static int _parseVipType(Map<String, dynamic> json) {
+    final data = json['data'];
+    if (data is! Map) return 0;
+    final main = data['main_vip'];
+    if (main is Map) {
+      final type = _deepInt(main, const ['user_type', 'vip_type', 'is_vip']);
+      if (type > 0) return type;
+    }
+    final busi = data['busi_vip'];
+    if (busi is List) {
+      for (final item in busi) {
+        if (item is! Map || item['is_vip'] != 1) continue;
+        final type = _deepInt(item, const ['vip_type', 'user_type']);
+        return type > 0 ? type : 1;
+      }
+    }
+    return 0;
   }
 
   /// 生成登录二维码。返回的 key 既是轮询凭据，也是二维码里的内容。

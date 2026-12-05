@@ -113,6 +113,16 @@ class KugouAuth {
     await _persist();
   }
 
+  /// 单独更新会员类型。
+  ///
+  /// 概念版每天签到领的 VIP 不会重新走一遍扫码登录，但取址接口认的是
+  /// cookie 里的 `vipType` —— 领完不刷新这个值，会员曲照样 20018。
+  Future<void> updateVipType(int value) async {
+    if (vipType == value) return;
+    _data['vipType'] = '$value';
+    await _persist();
+  }
+
   Future<void> saveDfid(String value) async {
     if (value.isEmpty) {
       // 记一笔失败时间，冷却期内开 App 不再自动重试（账号弹窗里仍可手动重试）。
