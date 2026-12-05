@@ -21,7 +21,6 @@ class _SongMeta {
     required this.durationMs,
     this.name,
     this.singer,
-    this.isVip = false,
   });
 
   final String? albumId;
@@ -32,9 +31,6 @@ class _SongMeta {
   final int durationMs;
   final String? name;
   final String? singer;
-
-  /// 酷狗标了会员曲。账号没有主站 VIP 时，官方取址对它必然是 20018。
-  final bool isVip;
 }
 
 class _ResolvedUrl {
@@ -89,10 +85,10 @@ class KugouPlaybackService {
   /// prepareQueue 里的分批只管得住**一次调用**。冷启动时恢复播放队列、
   /// 首页收藏、歌曲页会同时各来一轮，三个 8 并发叠在一起就是 24 个请求
   /// 挤在同一毫秒 —— 聆澜直接 429。这里按整个 App 算总数。
-  /// 5 降到 3 是为了避聆澜的「未验证通道每 IP 速率上限」。现在聆澜已经撤出
-  /// 竞速和歌单预筛（只在其它源全空时兜底一次），后台跑的是 ikun + 官方 +
-  /// 免费源，没有这个限制，所以放宽回 5：首次进歌单 60 首的预筛能快一倍。
-  static const int _maxConcurrent = 5;
+  /// 5 降到 3：聆澜内置的 `CERU_KEY` 是「未验证通道」（免费档），有**每 IP
+  /// 速率上限**，日志里 10 首连打必撞「请求过于频繁」。3 并发能把一整张歌单
+  /// 的预筛压在上限之下，代价只是冷启动多几百毫秒。
+  static const int _maxConcurrent = 3;
   int _active = 0;
   final List<Completer<void>> _waiting = [];
 
@@ -149,17 +145,8 @@ class KugouPlaybackService {
     }
     try {
       // 官方与第三方音源并发竞速，谁先回用谁。
-      //
-      // 两种情况官方那条**必然**白跑，直接不发：
-      //   ① 没有 dfid —— 日志里连业务码都不给（code=null）
-      //   ② 会员曲 + 账号没有主站 VIP —— 一律 20018
-      // 歌单 60 首时这就省掉 60 次请求，首次进歌单明显快一截。
-      final officialUseful =
-          KugouAuth.instance.hasDfid &&
-          !(meta?.isVip == true && !KugouAuth.instance.isVip);
-      final candidates = <(String, Future<String?>)>[];
-      if (officialUseful) {
-        candidates.add((
+      final (url, label) = await UnblockSourceService.firstLabeled([
+        (
           '官方',
           UnblockSourceService.guardNull(
             () => KugouApiClient.instance.songUrl(
@@ -168,22 +155,21 @@ class KugouPlaybackService {
               albumAudioId: meta?.albumAudioId,
             ),
           ),
-        ));
-      }
-      candidates.add((
-        '第三方',
-        UnblockSourceService.guardNull(
-          () => UnblockSourceService.instance.resolve(
-            platform: 'kg',
-            songId: hash,
-            keyword: meta?.keyword,
-            durationMs: meta?.durationMs ?? 0,
-            name: meta?.name,
-            singer: meta?.singer,
+        ),
+        (
+          '第三方',
+          UnblockSourceService.guardNull(
+            () => UnblockSourceService.instance.resolve(
+              platform: 'kg',
+              songId: hash,
+              keyword: meta?.keyword,
+              durationMs: meta?.durationMs ?? 0,
+              name: meta?.name,
+              singer: meta?.singer,
+            ),
           ),
         ),
-      ));
-      final (url, label) = await UnblockSourceService.firstLabeled(candidates);
+      ]);
       if (url == null) {
         if (!UnblockSourceService.instance.isRateLimited) {
           _unresolvable.add(hash);
@@ -270,7 +256,6 @@ class KugouPlaybackService {
       durationMs: song.durationMs ?? 0,
       name: song.title,
       singer: song.artistDisplayName,
-      isVip: song.isVip,
     );
   }
 
