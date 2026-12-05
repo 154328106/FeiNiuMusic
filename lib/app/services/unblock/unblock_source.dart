@@ -527,7 +527,11 @@ class UnblockSourceService {
 
   /// 聆澜下游（如 flac.hi.cn）每次实时向酷我取址，约 20% 会回落到 ~70KB
   /// 提示音 mp3；同参数重试往往能拿到真 FLAC。探测到过小则立刻重试。
-  static const int _lianlanSmallUrlRetries = 5;
+  ///
+  /// 从 5 降到 2：连续 5 次都是提示音说明**这首歌它根本没有**（不是抖动），
+  /// 再试只是白烧额度。日志里一首歌连打 6 次，54 首歌单最坏 324 次请求 ——
+  /// 这才是「未验证通道已达每 IP 速率上限」的主因，不是并发。
+  static const int _lianlanSmallUrlRetries = 2;
 
   /// 聆澜（X-API-Key 协议）取址：从上次命中的密钥开始轮。
   Future<String?> _requestLianlan(
