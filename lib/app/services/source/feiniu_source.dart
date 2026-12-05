@@ -162,6 +162,22 @@ class FeiniuSource implements MusicSource {
   Future<List<SourcePlaylist>> toplistsByPlatform(String name) =>
       _charts(chartPlatforms[name]);
 
+  /// 歌单页：自己在飞牛建的歌单在前，插件里勾的在线歌单在后。
+  ///
+  /// 歌单列表接口现在也会带上扩展塞进去的榜单和歌单，用扩展返回的 id
+  /// 把那些剔掉，剩下的才是本地歌单。
+  Future<List<SourcePlaylist>> playlistsWithOnline() async {
+    final online = await _onlinePlaylists(null);
+    final charts = await _charts(null);
+    final injected = {for (final p in [...online, ...charts]) p.id};
+    final own = await playlists(limit: 200);
+    return [
+      for (final p in own)
+        if (!injected.contains(p.id)) p,
+      ...online,
+    ];
+  }
+
   /// 歌单广场：洛雪各平台的热门歌单（需 NAS 装「音源增强」扩展）。
   Future<List<SourcePlaylist>> onlinePlaylists() => _onlinePlaylists(null);
 

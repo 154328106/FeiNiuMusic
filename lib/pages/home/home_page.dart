@@ -1084,10 +1084,9 @@ class _HomePageState extends State<HomePage>
           accent: const Color(0xFF3B82F6),
           onTap: () => _openSourcePlaylists(
             '歌单',
-            source.onlinePlaylists,
+            source.playlistsWithOnline,
             emptyHint:
-                '歌单来自 NAS 上的「音源增强」扩展，装好并启用后这里按平台列出热门歌单。'
-                '自己的歌单在资源库「歌单」里。',
+                '前面是飞牛里自己的歌单，后面是音源增强里勾选的在线歌单。',
             categoriesLoader: source.playlistCategories,
             categoryLoader: source.onlinePlaylistsByPlatform,
           ),
