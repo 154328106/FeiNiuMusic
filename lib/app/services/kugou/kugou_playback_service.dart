@@ -21,6 +21,7 @@ class _SongMeta {
     required this.durationMs,
     this.name,
     this.singer,
+    this.isVip = false,
   });
 
   final String? albumId;
@@ -31,6 +32,9 @@ class _SongMeta {
   final int durationMs;
   final String? name;
   final String? singer;
+
+  /// 酷狗标了会员曲。账号没有主站 VIP 时，官方取址对它必然是 20018。
+  final bool isVip;
 }
 
 class _ResolvedUrl {
@@ -88,7 +92,7 @@ class KugouPlaybackService {
   /// 5 降到 3：聆澜内置的 `CERU_KEY` 是「未验证通道」（免费档），有**每 IP
   /// 速率上限**，日志里 10 首连打必撞「请求过于频繁」。3 并发能把一整张歌单
   /// 的预筛压在上限之下，代价只是冷启动多几百毫秒。
-  static const int _maxConcurrent = 3;
+  static const int _maxConcurrent = 5;
   int _active = 0;
   final List<Completer<void>> _waiting = [];
 
@@ -145,8 +149,17 @@ class KugouPlaybackService {
     }
     try {
       // 官方与第三方音源并发竞速，谁先回用谁。
-      final (url, label) = await UnblockSourceService.firstLabeled([
-        (
+      //
+      // 两种情况官方那条**必然**白跑，直接不发：
+      //   ① 没有 dfid —— 日志里连业务码都不给（code=null）
+      //   ② 会员曲 + 账号没有主站 VIP —— 一律 20018
+      // 歌单 60 首时这就省掉 60 次请求。
+      final officialUseful =
+          KugouAuth.instance.hasDfid &&
+          !(meta?.isVip == true && !KugouAuth.instance.isVip);
+      final candidates = <(String, Future<String?>)>[];
+      if (officialUseful) {
+        candidates.add((
           '官方',
           UnblockSourceService.guardNull(
             () => KugouApiClient.instance.songUrl(
@@ -155,21 +168,22 @@ class KugouPlaybackService {
               albumAudioId: meta?.albumAudioId,
             ),
           ),
-        ),
-        (
-          '第三方',
-          UnblockSourceService.guardNull(
-            () => UnblockSourceService.instance.resolve(
-              platform: 'kg',
-              songId: hash,
-              keyword: meta?.keyword,
-              durationMs: meta?.durationMs ?? 0,
-              name: meta?.name,
-              singer: meta?.singer,
-            ),
+        ));
+      }
+      candidates.add((
+        '第三方',
+        UnblockSourceService.guardNull(
+          () => UnblockSourceService.instance.resolve(
+            platform: 'kg',
+            songId: hash,
+            keyword: meta?.keyword,
+            durationMs: meta?.durationMs ?? 0,
+            name: meta?.name,
+            singer: meta?.singer,
           ),
         ),
-      ]);
+      ));
+      final (url, label) = await UnblockSourceService.firstLabeled(candidates);
       if (url == null) {
         if (!UnblockSourceService.instance.isRateLimited) {
           _unresolvable.add(hash);
@@ -256,6 +270,7 @@ class KugouPlaybackService {
       durationMs: song.durationMs ?? 0,
       name: song.title,
       singer: song.artistDisplayName,
+      isVip: song.isVip,
     );
   }
 

@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 // 带前缀导入：pointycastle 和 crypto 都导出 Digest，裸导会撞名。
 import 'package:pointycastle/export.dart' as pc;
 
+import '../inflight.dart';
 import 'kugou_auth.dart';
 import 'kugou_models.dart';
 
@@ -1093,8 +1094,20 @@ class KugouApiClient {
     await registerDevice();
   }
 
+  /// 同一份云端歌单的并发请求合并成一次。
+  ///
+  /// 首次进歌单页时 SongsPage 和 HomePage 会同时各拉一遍，日志里「云端歌单
+  /// 5 个」连着出现两次、间隔 15ms —— 白跑一趟网络。合并逻辑见 [InFlight]。
+  final InFlight<List<KugouPlaylist>> _playlistsInflight = InFlight();
+
   /// 登录用户的云端歌单（含「我喜欢」）。
-  Future<List<KugouPlaylist>> userPlaylists({int limit = 50}) async {
+  Future<List<KugouPlaylist>> userPlaylists({int limit = 50}) =>
+      _playlistsInflight.run(
+        '$limit:${KugouAuth.instance.userId}',
+        () => _fetchPlaylists(limit: limit),
+      );
+
+  Future<List<KugouPlaylist>> _fetchPlaylists({int limit = 50}) async {
     final auth = KugouAuth.instance;
     if (!auth.isLoggedIn.value) return const [];
     final json = await _gateway(
@@ -1159,7 +1172,16 @@ class KugouApiClient {
   }
 
   /// 云端歌单里的歌。分页拉，一页 200。
-  Future<List<KugouSong>> userPlaylistSongs(
+  /// 同一张歌单的并发请求合并成一次（理由同 [userPlaylists]）。
+  final InFlight<List<KugouSong>> _playlistSongsInflight = InFlight();
+
+  Future<List<KugouSong>> userPlaylistSongs(int listId, {int limit = 300}) =>
+      _playlistSongsInflight.run(
+        '$listId:$limit',
+        () => _fetchPlaylistSongs(listId, limit: limit),
+      );
+
+  Future<List<KugouSong>> _fetchPlaylistSongs(
     int listId, {
     int limit = 300,
   }) async {
