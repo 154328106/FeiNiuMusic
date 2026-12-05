@@ -49,7 +49,10 @@ class UnblockSourceConfig {
       'https://source.shiqianjiang.cn/api/music/url'
       '?source={source}&songId={id}&quality={quality}';
 
-  static const String ikunEndpoint = 'https://c.wwwweb.top/music/url';
+  static const String ikunEndpoint = 'https://c.wwwweb.top/app/getUrl';
+
+  /// ikun 的卡密校验接口（2026-12 起改卡密制，老 `/music/url` 已 410）。
+  static const String ikunAuthEndpoint = 'https://c.wwwweb.top/app/checkAuth';
 
   static const UnblockSourceConfig empty = UnblockSourceConfig(apiKeys: []);
 
@@ -596,18 +599,30 @@ class UnblockSourceService {
     return false;
   }
 
-  /// ikun（聚合音源-A / c.wwwweb.top）取址。
+  /// ikun（c.wwwweb.top）取址。
+  ///
+  /// 2026-12 起改成**卡密制**：老接口 `/music/url` 回 410、`/lx/url` 回 400，
+  /// 现在必须先把卡密 POST 给 `/app/checkAuth`（字段名 `authst`）验一下，
+  /// 再 POST `/app/getUrl`（字段 `platform` / `musicId` / `quality` / `authst`）。
+  /// 设置页里的「ikun 密钥」现在填的就是**卡密**。
   Future<String?> _ikunOnce(
     String platform,
     String songId,
     String quality,
     String apiKey,
   ) async {
-    if (apiKey.isEmpty) return null;
+    if (apiKey.isEmpty || _ikunDisabled) return null;
+    // ① 卡密校验（同一张卡只验一次，结果记住）
+    if (!await _ikunCheckAuth(apiKey)) return null;
     try {
       final response = await _dio.post<String>(
         UnblockSourceConfig.ikunEndpoint,
-        data: {'source': platform, 'musicId': songId, 'quality': quality},
+        data: {
+          'platform': _ikunPlatform(platform),
+          'musicId': songId,
+          'quality': quality,
+          'authst': apiKey,
+        },
         options: Options(
           headers: {'Content-Type': 'application/json', 'X-Api-Key': apiKey},
         ),
@@ -633,10 +648,60 @@ class UnblockSourceService {
       }
       final resolved = _valueAtAnyPath(decoded, 'url|data.url');
       if (resolved is String && _isPlayableUrl(resolved)) return resolved;
+      debugPrint('[Unblock] ikun 无可播地址：${_errorText(response.data)}');
       return null;
     } on DioException catch (e) {
       debugPrint('[Unblock] ikun 请求失败：${e.message ?? e.type.name}');
       return null;
+    }
+  }
+
+  /// 已经验过的卡密，避免每首歌都打一次 checkAuth。
+  String _ikunVerified = '';
+
+  /// 卡密被判定无效 / 接口停用后，本次会话不再试它。
+  bool _ikunDisabled = false;
+
+  Future<bool> _ikunCheckAuth(String apiKey) async {
+    if (_ikunVerified == apiKey) return true;
+    try {
+      final response = await _dio.post<String>(
+        UnblockSourceConfig.ikunAuthEndpoint,
+        data: {'authst': apiKey},
+        options: Options(headers: {'Content-Type': 'application/json'}),
+      );
+      final body = response.data ?? '';
+      final decoded = jsonDecode(body.isEmpty ? '{}' : body);
+      final ok = decoded is Map && decoded['valid'] == true;
+      debugPrint(
+        '[Unblock] ikun 卡密校验 ${ok ? "通过" : "失败"}：'
+        '${_errorText(body).isEmpty ? body : _errorText(body)}',
+      );
+      if (ok) {
+        _ikunVerified = apiKey;
+      } else if (body.contains('卡密不存在') || body.contains('卡密已')) {
+        // 卡密本身无效，别再拿它撞后来的每一首。
+        _ikunDisabled = true;
+      }
+      return ok;
+    } catch (e) {
+      debugPrint('[Unblock] ikun 卡密校验异常：$e');
+      return false;
+    }
+  }
+
+  /// 我们内部的平台代号 → ikun 认的源代码。
+  static String _ikunPlatform(String platform) {
+    switch (platform) {
+      case 'tx':
+        return 'qq';
+      case 'kg':
+      case 'kw':
+      case 'wy':
+      case 'mg':
+        return platform;
+      default:
+        return platform;
     }
   }
 
